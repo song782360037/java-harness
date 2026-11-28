@@ -7,7 +7,7 @@ export type TimelineItem =
   | { kind: 'explore'; key: string; tools: ToolExecution[] }
 export interface Timeline { items: TimelineItem[]; answer: string }
 
-const exploreTools = new Set(['read_file', 'list_directory', 'search_files', 'git_status', 'git_diff'])
+const exploreTools = new Set(['read_file', 'list_directory', 'find_files', 'search_files', 'git_status', 'git_diff', 'web_search', 'web_fetch'])
 export const isBusy = (tool: ToolExecution) => ['PENDING', 'RUNNING'].includes(tool.status)
 const seconds = (from: string | null, to: string | null) => from && to ? Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 1000)) : 0
 
@@ -81,11 +81,18 @@ export function toolLabel(tool: ToolExecution): ToolLabel {
       return { icon: 'file', verb: '读取', target: path + range }
     }
     case 'list_directory': return { icon: 'folder', verb: '浏览', target: path || '.' }
-    case 'search_files': return { icon: 'search', verb: '搜索', target: `"${text(args.query)}"${path && path !== '.' ? ` · ${path}` : ''}` }
+    case 'find_files': return { icon: 'search', verb: '查找文件', target: `${text(args.pattern)}${path && path !== '.' ? ` · ${path}` : ''}` }
+    case 'search_files': {
+      const extras = [args.regex ? '正则' : '', text(args.file_glob)].filter(Boolean).join(' · ')
+      const scope = path && path !== '.' ? ` · ${path}` : ''
+      return { icon: 'search', verb: '搜索', target: `"${text(args.query)}"${extras ? ` (${extras})` : ''}${scope}` }
+    }
+    case 'web_search': return { icon: 'globe', verb: '联网搜索', target: text(args.query) }
+    case 'web_fetch': return { icon: 'globe', verb: '读取网页', target: text(args.url) }
     case 'git_status': return { icon: 'branch', verb: '查看 Git 状态', target: '' }
     case 'git_diff': return { icon: 'branch', verb: '查看 Git 差异', target: path }
     case 'propose_command': return { icon: 'terminal', verb: '请求运行', target: text(args.command) }
-    case 'propose_file_change': return { icon: 'edit', verb: args.operation === 'create' ? '提议新建' : '提议修改', target: path }
+    case 'propose_file_change': return { icon: 'edit', verb: args.operation === 'create' ? '提议新建' : args.operation === 'delete' ? '提议删除' : '提议修改', target: path }
     case 'load_skill': return { icon: 'puzzle', verb: '加载技能', target: text(args.id) }
     case 'read_plugin_resource': return { icon: 'puzzle', verb: '读取插件资源', target: text(args.id) }
     case 'ask_user_question': return { icon: 'chat', verb: '向你提问', target: text(args.question) }
@@ -107,8 +114,9 @@ export function latestTodos(tools: ToolExecution[]): TodoItem[] {
 export function exploreSummary(tools: ToolExecution[]) {
   const files = new Set(tools.filter(tool => tool.name === 'read_file').map(tool => text(parse(tool.arguments).path))).size
   const count = (name: string) => tools.filter(tool => tool.name === name).length
-  const parts = [files && `${files} 个文件`, count('search_files') && `${count('search_files')} 次搜索`,
-    count('list_directory') && `${count('list_directory')} 个目录`, count('git_status') + count('git_diff') && `${count('git_status') + count('git_diff')} 次 Git 查看`]
+  const parts = [files && `${files} 个文件`, count('find_files') && `${count('find_files')} 次查找`, count('search_files') && `${count('search_files')} 次搜索`,
+    count('list_directory') && `${count('list_directory')} 个目录`, count('git_status') + count('git_diff') && `${count('git_status') + count('git_diff')} 次 Git 查看`,
+    count('web_search') + count('web_fetch') && `${count('web_search') + count('web_fetch')} 次联网检索`]
   const failed = tools.filter(tool => tool.status === 'FAILED').length
   return `${tools.some(isBusy) ? '正在探索' : '已探索'} ${parts.filter(Boolean).join('，')}${failed ? `（${failed} 次失败）` : ''}`
 }

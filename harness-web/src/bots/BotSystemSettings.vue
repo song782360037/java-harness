@@ -126,8 +126,8 @@ onMounted(() => { void load() })
     <form class="bot-lan-card" @submit.prevent="saveSearch">
       <div class="bot-lan-card-head">
         <div>
-          <h2>Bot 联网搜索（web_search）</h2>
-          <p>供 Bot 后台任务检索公开网页。API Key 使用本地 AES-GCM 密钥加密保存；网页正文抓取 <code>web_fetch</code> 默认内建 SSRF 内网防护。</p>
+          <h2>联网搜索（web_search / web_fetch）</h2>
+          <p>供主工作台与 Bot 后台任务共同检索公开网页。API Key 使用本地 AES-GCM 密钥加密保存；网页正文抓取 <code>web_fetch</code> 默认内建 SSRF 内网防护。</p>
         </div>
         <span class="bot-lan-pill" :class="{ running: searchForm.provider !== 'NONE' || searchForm.fallbackFreeEnabled }">
           {{ searchForm.provider === 'NONE' ? (searchForm.fallbackFreeEnabled ? '免 Key 兜底' : '已关闭') : searchForm.provider }}

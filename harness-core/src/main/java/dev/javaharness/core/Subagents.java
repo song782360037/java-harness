@@ -28,7 +28,16 @@ final class Subagents {
     // Only the root talks to the user: questions and the progress checklist stay with it.
     private static final Set<String> ROOT_ONLY = Set.of(COMMAND, "ask_user_question", "update_todos");
     private static final Set<String> READ_ONLY = Set.of(
-            "read_file", "list_directory", "search_files", "git_status", "git_diff", "load_skill", "read_plugin_resource");
+            "read_file",
+            "list_directory",
+            "find_files",
+            "search_files",
+            "git_status",
+            "git_diff",
+            "web_search",
+            "web_fetch",
+            "load_skill",
+            "read_plugin_resource");
 
     private Subagents() {}
 

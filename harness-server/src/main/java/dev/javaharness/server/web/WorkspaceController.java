@@ -37,12 +37,15 @@ public class WorkspaceController {
                         ? List.of()
                         : List.of(
                                 "list_directory",
+                                "find_files",
                                 "read_file",
                                 "search_files",
                                 "git_status",
                                 "git_diff",
                                 "propose_file_change",
-                                "propose_command"));
+                                "propose_command",
+                                "web_search",
+                                "web_fetch"));
     }
 
     @GetMapping("/api/workspaces/directories")

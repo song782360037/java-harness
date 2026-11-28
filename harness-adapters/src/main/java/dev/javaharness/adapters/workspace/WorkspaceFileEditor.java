@@ -90,14 +90,31 @@ final class WorkspaceFileEditor {
     }
 
     static String replace(String before, String oldText, String newText) throws IOException {
+        return replace(before, oldText, newText, false);
+    }
+
+    static String replace(String before, String oldText, String newText, boolean replaceAll) throws IOException {
         if (oldText == null || oldText.isEmpty() || newText == null) throw new IOException("Missing replacement");
         String newline = before.contains("\r\n") ? "\r\n" : "\n";
         String old = oldText.replace("\r\n", "\n").replace("\n", newline);
         String replacement = newText.replace("\r\n", "\n").replace("\n", newline);
         int offset = before.indexOf(old);
-        if (offset < 0 || before.indexOf(old, offset + 1) >= 0)
-            throw new IOException("Replacement must match exactly once");
-        String after = before.substring(0, offset) + replacement + before.substring(offset + old.length());
+        if (offset < 0) throw new IOException("Replacement target not found");
+        String after;
+        if (!replaceAll) {
+            if (before.indexOf(old, offset + 1) >= 0) throw new IOException("Replacement must match exactly once");
+            after = before.substring(0, offset) + replacement + before.substring(offset + old.length());
+        } else {
+            var sb = new StringBuilder(before.length());
+            int cursor = 0;
+            while (offset >= 0) {
+                sb.append(before, cursor, offset).append(replacement);
+                cursor = offset + old.length();
+                offset = before.indexOf(old, cursor);
+            }
+            sb.append(before, cursor, before.length());
+            after = sb.toString();
+        }
         validate(after);
         if (before.equals(after)) throw new IOException("No change");
         return after;
@@ -132,6 +149,13 @@ final class WorkspaceFileEditor {
         } finally {
             Files.deleteIfExists(temp);
         }
+    }
+
+    void delete(String relative, String before) throws IOException {
+        if (before == null) throw new FileConflict();
+        Path target = resolve(relative);
+        if (!matches(target, before)) throw new FileConflict();
+        Files.delete(target);
     }
 
     static final class FileConflict extends IOException {}

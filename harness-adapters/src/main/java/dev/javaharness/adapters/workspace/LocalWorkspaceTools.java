@@ -11,16 +11,22 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.PathMatcher;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /** Bounded read-only access to one configured root. No subprocesses or following symbolic links. */
 public final class LocalWorkspaceTools implements WorkspaceTools {
@@ -80,6 +86,17 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
                                 Map.of("type", "integer", "minimum", 1, "maximum", 8)),
                         List.of()),
                 definition(
+                        "find_files",
+                        "Find files by glob pattern recursively (e.g. **/*.java, *Controller*.java, *.{ts,vue}). At most 2000 scanned entries and 200 matches. Excluded/generated/secret paths and links are omitted.",
+                        Map.of(
+                                "pattern",
+                                string("Glob pattern matching filename or workspace-relative path, 1-200 characters"),
+                                "path",
+                                string("Relative directory path, default ."),
+                                "max_results",
+                                Map.of("type", "integer", "minimum", 1, "maximum", 200)),
+                        List.of("pattern")),
+                definition(
                         "read_file",
                         "Read UTF-8 text with line numbers, at most 200 lines and 1 MiB per file. Larger line ranges are capped at 200 lines with continuation guidance. Output may be truncated.",
                         Map.of(
@@ -92,12 +109,18 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
                         List.of("path")),
                 definition(
                         "search_files",
-                        "Search literal case-sensitive text recursively. At most 2000 entries, 8 MiB, 100 matches. Reports incomplete searches.",
+                        "Search text recursively across files. Defaults to literal case-sensitive matching; optionally set regex=true, case_sensitive=false, or file_glob (e.g. *.java, src/**/*.ts). At most 2000 entries, 8 MiB, 100 matches. Reports incomplete searches.",
                         Map.of(
                                 "path",
                                 string("Relative directory path, default ."),
                                 "query",
-                                string("Literal text to search for, 1-200 characters")),
+                                string("Literal text or regex pattern to search for, 1-200 characters"),
+                                "regex",
+                                Map.of("type", "boolean", "description", "Treat query as a regular expression, default false"),
+                                "case_sensitive",
+                                Map.of("type", "boolean", "description", "Case-sensitive match, default true"),
+                                "file_glob",
+                                string("Optional glob filter for filename or relative path (e.g. *.java, *.{ts,vue})")),
                         List.of("query")));
     }
 
@@ -111,12 +134,13 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
         try {
             check.check();
             if (definitions().stream().noneMatch(tool -> tool.name().equals(call.name())))
-                return new Result(false, "未知工具：仅支持 list_directory、read_file、search_files");
+                return new Result(false, "未知工具：仅支持 list_directory、find_files、read_file、search_files");
             JsonNode args = json.readTree(call.arguments());
             if (args == null || !args.isObject()) return new Result(false, "工具参数必须是 JSON 对象");
             Set<String> allowed = switch (call.name()) {
                 case "read_file" -> Set.of("path", "start_line", "end_line");
-                case "search_files" -> Set.of("path", "query");
+                case "search_files" -> Set.of("path", "query", "regex", "case_sensitive", "file_glob");
+                case "find_files" -> Set.of("path", "pattern", "max_results");
                 default -> Set.of("path", "depth");
             };
             var names = args.fieldNames();
@@ -125,13 +149,23 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
             Path resolved = resolve(path);
             return switch (call.name()) {
                 case "list_directory" -> list(resolved, integer(args, "depth", 3), check);
+                case "find_files" -> findFiles(
+                        resolved, text(args, "pattern", null), integer(args, "max_results", 100), check);
                 case "read_file" -> read(resolved, args, check);
-                default -> search(resolved, text(args, "query", null), check);
+                default -> search(
+                        resolved,
+                        text(args, "query", null),
+                        bool(args, "regex", false),
+                        bool(args, "case_sensitive", true),
+                        optionalText(args, "file_glob"),
+                        check);
             };
         } catch (ToolTimeout error) {
             return new Result(false, "工具执行超过时间限制，请缩小目录或文件范围");
         } catch (InterruptedException error) {
             throw error;
+        } catch (PatternSyntaxException error) {
+            return new Result(false, "正则表达式或 glob 语法无效，请检查后重试");
         } catch (IllegalArgumentException | IOException | SecurityException error) {
             // Never return OS exception paths or parser excerpts containing unintended data.
             return new Result(false, "无法访问：请检查相对路径、参数、UTF-8 编码、文件大小或工作区访问限制");
@@ -139,6 +173,54 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
     }
 
     private static final class ToolTimeout extends RuntimeException {}
+
+    private static final class InterruptedMatch extends RuntimeException {
+        final InterruptedException cause;
+
+        InterruptedMatch(InterruptedException cause) {
+            super(cause);
+            this.cause = cause;
+        }
+    }
+
+    /** Wraps a line so regex backtracking still honors tool deadlines and user cancellation. */
+    private static final class InterruptibleCharSequence implements CharSequence {
+        private final CharSequence inner;
+        private final ModelProvider.Cancellation check;
+        private int ops;
+
+        InterruptibleCharSequence(CharSequence inner, ModelProvider.Cancellation check) {
+            this.inner = inner;
+            this.check = check;
+        }
+
+        @Override
+        public int length() {
+            return inner.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            if ((++ops & 0xFFF) == 0) {
+                try {
+                    check.check();
+                } catch (InterruptedException error) {
+                    throw new InterruptedMatch(error);
+                }
+            }
+            return inner.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return new InterruptibleCharSequence(inner.subSequence(start, end), check);
+        }
+
+        @Override
+        public String toString() {
+            return inner.toString();
+        }
+    }
 
     private static String text(JsonNode args, String key, String fallback) {
         JsonNode value = args.get(key);
@@ -148,12 +230,53 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
         return value.asText();
     }
 
+    private static String optionalText(JsonNode args, String key) {
+        if (!args.has(key) || args.get(key).isNull()) return null;
+        if (!args.get(key).isTextual()) throw new IllegalArgumentException("Expected text argument");
+        String value = args.get(key).asText().strip();
+        return value.isEmpty() ? null : value;
+    }
+
+    private static boolean bool(JsonNode args, String key, boolean fallback) {
+        if (!args.has(key)) return fallback;
+        if (!args.get(key).isBoolean()) throw new IllegalArgumentException("Expected boolean argument");
+        return args.get(key).asBoolean();
+    }
+
     private static int integer(JsonNode args, String key, int fallback) {
         if (!args.has(key)) return fallback;
         if (!args.get(key).isIntegralNumber()
                 || !args.get(key).canConvertToInt()
                 || args.get(key).asInt() < 1) throw new IllegalArgumentException("Invalid line");
         return args.get(key).asInt();
+    }
+
+    private static Predicate<String> compileGlob(String rawGlob) {
+        String glob = rawGlob == null ? "" : rawGlob.strip();
+        if (glob.isEmpty()
+                || glob.length() > 200
+                || glob.contains("\\")
+                || glob.contains("..")
+                || glob.indexOf('\0') >= 0
+                || glob.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid glob pattern");
+        }
+        while (glob.startsWith("/")) glob = glob.substring(1);
+        if (glob.isEmpty()) throw new IllegalArgumentException("Invalid glob pattern");
+        var fs = FileSystems.getDefault();
+        boolean matchFileNameOnly = !glob.contains("/");
+        PathMatcher primary = fs.getPathMatcher("glob:" + glob);
+        PathMatcher rootFallback = glob.startsWith("**/") ? fs.getPathMatcher("glob:" + glob.substring(3)) : null;
+        return relativePath -> {
+            Path relPath = Path.of(relativePath);
+            if (primary.matches(relPath)) return true;
+            if (rootFallback != null && rootFallback.matches(relPath)) return true;
+            if (matchFileNameOnly) {
+                Path fileName = relPath.getFileName();
+                if (fileName != null && primary.matches(fileName)) return true;
+            }
+            return false;
+        };
     }
 
     private Path resolve(String relative) throws IOException {
@@ -204,6 +327,56 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
         output.add("目录：" + (directory.equals(root) ? "." : relative(directory)) + "（最大深度 " + depth
                 + "，已省略排除路径与链接；需要更深内容时可指定 depth 或子目录）\n");
         entries.forEach(entry -> output.add(entry + "\n"));
+        check.check();
+        return new Result(true, output.finish());
+    }
+
+    private Result findFiles(Path directory, String pattern, int maxResults, ModelProvider.Cancellation check)
+            throws Exception {
+        if (maxResults > 200) return new Result(false, "max_results 需为 1–200");
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Not directory");
+        Predicate<String> matcher = compileGlob(pattern);
+        var output = new BoundedOutput();
+        var matches = new ArrayList<String>();
+        var pending = new ArrayDeque<Path>();
+        pending.add(directory);
+        int scanned = 0;
+        finding:
+        while (!pending.isEmpty()) {
+            check.check();
+            Path parent = pending.removeFirst();
+            verify(parent);
+            try (var entries = Files.newDirectoryStream(parent)) {
+                for (Path path : entries) {
+                    check.check();
+                    if (++scanned > 2000) {
+                        output.truncated = true;
+                        break finding;
+                    }
+                    try {
+                        verify(path);
+                    } catch (IOException error) {
+                        continue;
+                    }
+                    if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                        pending.add(path);
+                        continue;
+                    }
+                    String rel = relative(path);
+                    if (matcher.test(rel)) {
+                        matches.add(rel);
+                        if (matches.size() >= maxResults) {
+                            output.truncated = true;
+                            break finding;
+                        }
+                    }
+                }
+            }
+        }
+        matches.sort(String::compareTo);
+        output.add("查找模式：" + pattern.strip() + "（目录 " + (directory.equals(root) ? "." : relative(directory)) + "）\n");
+        matches.forEach(entry -> output.add(entry + "\n"));
+        output.add("\n找到 " + matches.size() + " 个文件；检查 " + scanned + " 个条目。\n");
         check.check();
         return new Result(true, output.finish());
     }
@@ -259,9 +432,22 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
         return new Result(true, output.finish());
     }
 
-    private Result search(Path directory, String query, ModelProvider.Cancellation check) throws Exception {
+    private Result search(
+            Path directory,
+            String query,
+            boolean regex,
+            boolean caseSensitive,
+            String fileGlob,
+            ModelProvider.Cancellation check)
+            throws Exception {
         if (query.length() > 200 || query.contains("\n") || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
             throw new IllegalArgumentException("Invalid search");
+        Pattern regexPattern = regex
+                ? Pattern.compile(query, caseSensitive ? 0 : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+                : null;
+        String needleLower = !regex && !caseSensitive ? query.toLowerCase(Locale.ROOT) : null;
+        Predicate<String> globMatcher = fileGlob == null ? null : compileGlob(fileGlob);
+
         var output = new BoundedOutput();
         var pending = new ArrayDeque<Path>();
         pending.add(directory);
@@ -284,6 +470,10 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
                             pending.add(path);
                             continue;
                         }
+                        String rel = relative(path);
+                        if (globMatcher != null && !globMatcher.test(rel)) {
+                            continue;
+                        }
                         long size = Files.size(path);
                         if (size > FILE_LIMIT || size > remaining[0]) {
                             skipped++;
@@ -293,8 +483,8 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
                         String[] lines = content.split("\\R", -1);
                         for (int i = 0; i < lines.length; i++) {
                             check.check();
-                            if (lines[i].contains(query)) {
-                                output.add(relative(path) + ":" + (i + 1) + ": " + lines[i] + "\n");
+                            if (lineMatches(lines[i], query, needleLower, regexPattern, check)) {
+                                output.add(rel + ":" + (i + 1) + ": " + lines[i] + "\n");
                                 if (++matches >= 100 || output.truncated) {
                                     output.truncated = true;
                                     break search;
@@ -303,11 +493,28 @@ public final class LocalWorkspaceTools implements WorkspaceTools {
                         }
                     } catch (IOException error) {
                         skipped++;
+                    } catch (InterruptedMatch interrupted) {
+                        throw interrupted.cause;
                     }
                 }
             }
         }
         output.add("\n匹配 " + matches + " 处；检查 " + scanned + " 个条目；跳过 " + skipped + " 个不可读、排除、二进制或超限条目。\n");
         return new Result(true, output.finish());
+    }
+
+    private static boolean lineMatches(
+            String line,
+            String query,
+            String needleLower,
+            Pattern regexPattern,
+            ModelProvider.Cancellation check) {
+        if (regexPattern != null) {
+            return regexPattern.matcher(new InterruptibleCharSequence(line, check)).find();
+        }
+        if (needleLower != null) {
+            return line.toLowerCase(Locale.ROOT).contains(needleLower);
+        }
+        return line.contains(query);
     }
 }

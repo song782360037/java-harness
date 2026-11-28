@@ -1,5 +1,6 @@
 package dev.javaharness.server.service;
 
+import dev.javaharness.adapters.bot.BotWebTools;
 import dev.javaharness.adapters.command.CommandFreeWorkspaceTools;
 import dev.javaharness.adapters.command.CommandService;
 import dev.javaharness.adapters.command.CommandWorkspaceTools;
@@ -53,6 +54,8 @@ public final class SettingsService implements RunConfigurationSource {
     private volatile java.util.function.BiFunction<Session, RunExtension, RunExtension> bots;
     // Attended runs may ask the user; attached once the question service exists.
     private volatile QuestionService questions;
+    // Shared web search configuration supplier; attached once WebSearchConfigResolver exists.
+    private volatile java.util.function.Supplier<BotWebTools.SearchConfig> webSearch;
 
     public SettingsService(JdbcSettingsStore store, HarnessSettings initial) {
         this(store, initial, null);
@@ -283,7 +286,8 @@ public final class SettingsService implements RunConfigurationSource {
                 throw error;
             }
         }
-        var interactive = withInteraction(extension, unattended.unattended(session.id()) ? null : questions);
+        var interactive = withInteraction(
+                extension, unattended.unattended(session.id()) ? null : questions, webSearch);
         var flowDecorator = flows;
         if (flowDecorator == null) return interactive;
         try {
@@ -309,8 +313,16 @@ public final class SettingsService implements RunConfigurationSource {
         this.questions = questions;
     }
 
-    /** Add the todo checklist and, when someone can answer, the question tool outside the extension's tools. */
-    private static RunExtension withInteraction(RunExtension extension, QuestionService questions) {
+    /** Attach shared web search/fetch configuration for main workbench sessions. */
+    public void useWebSearch(java.util.function.Supplier<BotWebTools.SearchConfig> webSearch) {
+        this.webSearch = webSearch;
+    }
+
+    /** Add the todo checklist, optional web tools, and when someone can answer, the question tool. */
+    private static RunExtension withInteraction(
+            RunExtension extension,
+            QuestionService questions,
+            java.util.function.Supplier<BotWebTools.SearchConfig> webSearch) {
         return new RunExtension() {
             public String snapshot() {
                 return extension.snapshot();
@@ -327,7 +339,11 @@ public final class SettingsService implements RunConfigurationSource {
             public WorkspaceTools open(String runId, WorkspaceTools local, ModelProvider.Cancellation cancellation)
                     throws Exception {
                 WorkspaceTools tools = new TodoWorkspaceTools(extension.open(runId, local, cancellation));
-                return questions == null ? tools : new QuestionWorkspaceTools(tools, questions);
+                if (questions != null) tools = new QuestionWorkspaceTools(tools, questions);
+                if (webSearch != null && !tools.definitions().isEmpty() && tools.definitions().size() <= 126) {
+                    tools = new BotWebTools(tools, webSearch);
+                }
+                return tools;
             }
 
             public String context(TokenCounter counter, int maxTokens) {

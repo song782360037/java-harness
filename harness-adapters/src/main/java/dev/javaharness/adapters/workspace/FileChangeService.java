@@ -94,6 +94,18 @@ public final class FileChangeService {
             String operation,
             String oldText,
             String newText) {
+        return propose(runId, callId, workspace, path, operation, oldText, newText, false);
+    }
+
+    public FileChange propose(
+            String runId,
+            String callId,
+            String workspace,
+            String path,
+            String operation,
+            String oldText,
+            String newText,
+            boolean replaceAll) {
         synchronized (sessions) {
             Run run = sessions.run(runId);
             if (run.status() != RunStatus.RUNNING || !run.workspace().equals(workspace) || workspace.isEmpty())
@@ -102,8 +114,8 @@ public final class FileChangeService {
                     jdbc.query("SELECT * FROM harness_file_change WHERE run_id=? AND call_id=?", MAPPER, runId, callId);
             if (!existing.isEmpty()) return existing.getFirst();
             if (list(runId).size() >= 32) throw new HarnessException("INVALID", "每个任务最多生成 32 个文件修改，请分批处理");
-            if (!Set.of("replace", "create").contains(operation))
-                throw new HarnessException("INVALID", "只支持 replace 或 create");
+            if (!Set.of("replace", "create", "delete").contains(operation))
+                throw new HarnessException("INVALID", "只支持 replace、create 或 delete");
             try {
                 WorkspaceRoots.Target location = WorkspaceRoots.target(workspace, path);
                 if (path.length() > 2048) throw new IOException("Path too long");
@@ -118,9 +130,14 @@ public final class FileChangeService {
                         throw new HarnessException("INVALID", "新建文件时 old_text 必须为空");
                     WorkspaceFileEditor.validate(newText);
                     after = newText;
+                } else if (operation.equals("delete")) {
+                    if ((oldText != null && !oldText.isEmpty()) || (newText != null && !newText.isEmpty()))
+                        throw new HarnessException("INVALID", "删除文件时 old_text 与 new_text 必须为空");
+                    before = files.read(target);
+                    after = "";
                 } else {
                     before = files.read(target);
-                    after = WorkspaceFileEditor.replace(before, oldText, newText);
+                    after = WorkspaceFileEditor.replace(before, oldText, newText, replaceAll);
                 }
                 String id = UUID.randomUUID().toString();
                 String capturedBefore = before;
@@ -149,16 +166,23 @@ public final class FileChangeService {
                 FileChange change = get(id);
                 if (!write) return change;
                 try {
-                    files.apply(location.relative(), capturedBefore, after);
+                    if (operation.equals("delete")) {
+                        files.delete(location.relative(), capturedBefore);
+                    } else {
+                        files.apply(location.relative(), capturedBefore, after);
+                    }
                 } catch (WorkspaceFileEditor.FileConflict | FileAlreadyExistsException error) {
                     return settle(change, "CONFLICT", "写入前文件发生变化，未覆盖；请重新读取后再修改");
                 } catch (IOException | RuntimeException error) {
                     return settle(change, "UNCERTAIN", "无法确认写入结果，请检查文件与目录权限；不会自动重试");
                 }
-                return settle(change, "APPLIED", "已直接写入工作区，可在差异卡片中撤销");
+                return settle(
+                        change,
+                        "APPLIED",
+                        operation.equals("delete") ? "已直接从工作区删除，可在差异卡片中撤销恢复" : "已直接写入工作区，可在差异卡片中撤销");
             } catch (IOException | IllegalArgumentException error) {
                 throw new HarnessException(
-                        "INVALID", "无法生成修改：路径须在工作区内且父目录已存在；仅支持 1 MiB 内 UTF-8 文本；old_text 必须唯一匹配原文，修改不能为空操作");
+                        "INVALID", "无法生成修改：路径须在工作区内且父目录已存在；仅支持 1 MiB 内 UTF-8 文本；old_text 须匹配原文，修改不能为空操作");
             }
         }
     }
@@ -211,13 +235,17 @@ public final class FileChangeService {
             // Commit intent before touching the workspace. A crash leaves a durable uncertain state.
             settle(change, "APPLYING", "正在应用");
             try {
-                files.apply(location.relative(), change.beforeContent(), change.afterContent());
+                if (change.operation().equals("delete")) {
+                    files.delete(location.relative(), change.beforeContent());
+                } else {
+                    files.apply(location.relative(), change.beforeContent(), change.afterContent());
+                }
             } catch (WorkspaceFileEditor.FileConflict | FileAlreadyExistsException error) {
                 return settle(change, "CONFLICT", "应用前文件发生变化，未覆盖；请重新生成修改");
             } catch (IOException | RuntimeException error) {
                 return settle(change, "UNCERTAIN", "无法确认应用结果，请检查文件与目录权限；不会自动重试");
             }
-            return settle(change, "APPLIED", "已应用到工作区");
+            return settle(change, "APPLIED", change.operation().equals("delete") ? "已从工作区删除" : "已应用到工作区");
         }
     }
 
@@ -238,7 +266,8 @@ public final class FileChangeService {
             WorkspaceFileEditor files;
             try {
                 files = new WorkspaceFileEditor(location.root());
-                if (!files.matches(files.resolve(location.relative()), change.afterContent()))
+                String expectedOnDisk = change.operation().equals("delete") ? null : change.afterContent();
+                if (!files.matches(files.resolve(location.relative()), expectedOnDisk))
                     throw new HarnessException(
                             "CONFLICT", "文件之后又被修改（可能是同一任务的后续修改），请先撤销后面的修改或手动处理");
             } catch (IOException | IllegalArgumentException error) {
@@ -247,13 +276,15 @@ public final class FileChangeService {
             String applied = change.detail();
             settle(change, "REVERTING", "正在撤销");
             try {
-                if (change.beforeContent() == null) {
+                if (change.operation().equals("delete")) {
+                    files.apply(location.relative(), null, change.beforeContent());
+                } else if (change.beforeContent() == null) {
                     // Created by this edit: re-check right before deleting so a newer save is never removed.
                     Path path = files.resolve(location.relative());
                     if (!files.matches(path, change.afterContent())) throw new WorkspaceFileEditor.FileConflict();
                     Files.delete(path);
                 } else files.apply(location.relative(), change.afterContent(), change.beforeContent());
-            } catch (WorkspaceFileEditor.FileConflict error) {
+            } catch (WorkspaceFileEditor.FileConflict | FileAlreadyExistsException error) {
                 settle(change, "APPLIED", applied);
                 throw new HarnessException("CONFLICT", "撤销前文件发生变化，未覆盖；请检查文件");
             } catch (IOException | RuntimeException error) {

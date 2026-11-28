@@ -45,8 +45,9 @@ public final class ReviewWorkspaceTools implements WorkspaceTools {
                 "Make one UTF-8 file edit. Depending on the user's approval mode it is either written immediately or "
                         + "saved for review after the run (always for protected paths such as .github/, .mvn/, mvnw, AGENTS.md); "
                         + "the result says which. Read the file first. "
-                        + "replace: old_text must match exactly once; include surrounding text to disambiguate. new_text replaces that occurrence. "
+                        + "replace: old_text must match exactly once (or set replace_all=true to replace all occurrences); include surrounding text to disambiguate. new_text replaces the match. "
                         + "create: target must not exist, old_text must be empty, new_text is the entire file. Parent directory must exist. "
+                        + "delete: target must exist, both old_text and new_text must be empty. "
                         + "Use workspace-relative slash-separated paths. At most 32 proposals per run; files <=1 MiB. "
                         + "Do not propose multiple dependent edits to the same file; combine them into one replacement. "
                         + "Report exactly what the result says: written edits are already on disk; saved ones are not applied "
@@ -59,11 +60,13 @@ public final class ReviewWorkspaceTools implements WorkspaceTools {
                                 "path",
                                 Map.of("type", "string"),
                                 "operation",
-                                Map.of("type", "string", "enum", List.of("replace", "create")),
+                                Map.of("type", "string", "enum", List.of("replace", "create", "delete")),
                                 "old_text",
                                 Map.of("type", "string"),
                                 "new_text",
-                                Map.of("type", "string")),
+                                Map.of("type", "string"),
+                                "replace_all",
+                                Map.of("type", "boolean", "description", "Optional for replace: replace all occurrences, default false")),
                         "required",
                         List.of("path", "operation", "old_text", "new_text"),
                         "additionalProperties",
@@ -82,10 +85,20 @@ public final class ReviewWorkspaceTools implements WorkspaceTools {
         cancellation.check();
         try {
             JsonNode args = json.readTree(call.arguments());
-            if (args == null || !args.isObject() || args.size() != 4)
-                return new Result(false, "需要 path、operation、old_text、new_text 四个字符串参数");
+            if (args == null || !args.isObject())
+                return new Result(false, "需要 path、operation、old_text、new_text 四个字符串参数（可选 replace_all 布尔值）");
+            var allowed = java.util.Set.of("path", "operation", "old_text", "new_text", "replace_all");
+            var names = args.fieldNames();
+            while (names.hasNext()) {
+                if (!allowed.contains(names.next())) return new Result(false, "包含不支持的修改参数");
+            }
             for (String key : List.of("path", "operation", "old_text", "new_text"))
                 if (!args.has(key) || !args.get(key).isTextual()) return new Result(false, "修改参数必须是字符串");
+            boolean replaceAll = false;
+            if (args.has("replace_all")) {
+                if (!args.get("replace_all").isBoolean()) return new Result(false, "replace_all 必须是布尔值");
+                replaceAll = args.get("replace_all").asBoolean();
+            }
             cancellation.check();
             FileChange change = changes.propose(
                     runId,
@@ -94,10 +107,13 @@ public final class ReviewWorkspaceTools implements WorkspaceTools {
                     prefix + args.get("path").asText(),
                     args.get("operation").asText(),
                     args.get("old_text").asText(),
-                    args.get("new_text").asText());
+                    args.get("new_text").asText(),
+                    replaceAll);
             return switch (change.status()) {
                 case "APPLIED" -> new Result(
-                        true, "已写入文件 " + change.path() + "（修改 " + change.id() + "），用户可在差异卡片中撤销。后续读取会看到新内容。");
+                        true,
+                        ("delete".equals(change.operation()) ? "已删除文件 " : "已写入文件 ")
+                                + change.path() + "（修改 " + change.id() + "），用户可在差异卡片中撤销。后续读取会看到最新磁盘状态。");
                 case "PENDING" -> new Result(
                         true,
                         "已保存待审核修改 " + change.id() + "，文件：" + change.path() + "。文件尚未修改；任务完成后请用户在差异卡片中应用或拒绝。"

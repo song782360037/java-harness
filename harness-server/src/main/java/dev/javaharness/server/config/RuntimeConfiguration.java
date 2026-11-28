@@ -42,6 +42,7 @@ import dev.javaharness.server.service.SessionNamingService;
 import dev.javaharness.server.service.SettingsService;
 import dev.javaharness.server.service.UnattendedSubmissions;
 import dev.javaharness.server.service.UsageStatisticsService;
+import dev.javaharness.server.service.WebSearchConfigResolver;
 import dev.javaharness.server.web.EventController;
 import dev.javaharness.spi.run.AgentEngine;
 import dev.javaharness.spi.run.RunConfigurationSource;
@@ -369,6 +370,9 @@ public class RuntimeConfiguration {
         orchestrator.useComposerInputs(composerInputs);
         orchestrator.useSecretCipher(new LocalSecretCipher(Path.of(keyFile)));
         settings.useBots(orchestrator::decorate);
+        settings.useWebSearch(
+                new WebSearchConfigResolver(new BotStore(jdbc), settings, new LocalSecretCipher(Path.of(keyFile)))
+                        ::currentConfig);
         return orchestrator;
     }
 

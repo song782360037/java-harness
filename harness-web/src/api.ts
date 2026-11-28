@@ -54,7 +54,7 @@ export interface ToolExecution {
 }
 export interface RunStep { step: number; outputStart: number; reasoning: string; startedAt: string; reasoningAt: string | null; finishedAt: string | null }
 export interface FileChange {
-  id: string; runId: string; path: string; operation: 'replace' | 'create'; beforeContent: string | null
+  id: string; runId: string; path: string; operation: 'replace' | 'create' | 'delete'; beforeContent: string | null
   afterContent: string; status: string; detail: string; createdAt: string; decidedBy: string | null
 }
 export interface CommandExecution {

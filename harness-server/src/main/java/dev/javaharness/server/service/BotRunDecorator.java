@@ -6,12 +6,10 @@ import dev.javaharness.adapters.bot.BotStore.Bot;
 import dev.javaharness.adapters.bot.BotStore.MiniApp;
 import dev.javaharness.adapters.bot.BotStore.Playbook;
 import dev.javaharness.adapters.bot.BotStore.Task;
-import dev.javaharness.adapters.bot.BotStore.WebSearchSettings;
 import dev.javaharness.adapters.bot.BotWebTools;
 import dev.javaharness.adapters.command.CommandService;
 import dev.javaharness.adapters.command.CommandWorkspaceTools;
 import dev.javaharness.adapters.settings.LocalSecretCipher;
-import dev.javaharness.adapters.settings.ProviderSettings;
 import dev.javaharness.spi.HarnessException;
 import dev.javaharness.spi.model.ModelProvider;
 import dev.javaharness.spi.model.TokenCounter;
@@ -319,37 +317,7 @@ final class BotRunDecorator {
     }
 
     private BotWebTools.SearchConfig currentSearchConfig() {
-        WebSearchSettings cfg = store.ensureWebSearchSettings();
-        String decryptedKey = "";
-        LocalSecretCipher cipher = secretCipher.get();
-        if (!cfg.apiKeyEncrypted().isBlank() && cipher != null) {
-            try {
-                decryptedKey = cipher.decrypt(cfg.apiKeyEncrypted());
-            } catch (RuntimeException error) {
-                log.warn("Could not decrypt bot web search API key");
-            }
-        }
-        String deepSeekKey = "";
-        try {
-            deepSeekKey = settings.providers().stream()
-                    .filter(p -> p.baseUrl() != null
-                            && p.baseUrl().toLowerCase().contains("deepseek")
-                            && p.apiKey() != null
-                            && !p.apiKey().isBlank())
-                    .map(ProviderSettings::apiKey)
-                    .findFirst()
-                    .orElse("");
-        } catch (RuntimeException ignored) {
-            // Optional auto-reuse.
-        }
-        return new BotWebTools.SearchConfig(
-                cfg.provider(),
-                cfg.endpointUrl(),
-                decryptedKey,
-                deepSeekKey,
-                cfg.fallbackFreeEnabled(),
-                cfg.maxResults(),
-                cfg.timeoutSeconds());
+        return WebSearchConfigResolver.resolve(store, settings, secretCipher.get());
     }
 
     private String workspaceName(String workspaceId) {
