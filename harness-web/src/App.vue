@@ -55,6 +55,11 @@ const showFlows = ref(false)
 const showBots = ref(false)
 const showCommandPalette = ref(false)
 const showExplorer = ref(false)
+const explorerTab = ref<'files' | 'git'>('files')
+function openGitExplorer() {
+  explorerTab.value = 'git'
+  showExplorer.value = true
+}
 const splashRevealing = ref(false)
 let splashRevealTimer: number | undefined
 function onSplashReveal() {
@@ -1057,6 +1062,7 @@ onUnmounted(() => {
             :disabled="!!current || submitting || !!pending || loading || workspaceChanging"
             @changed="onWorktreeChanged"
             @refresh="loadSessionWorktree(selectedId)"
+            @open-git="openGitExplorer"
           />
           <button v-if="snapshot?.session.workspace" type="button" class="icon-button header-explorer-button" :class="{ active: showExplorer }" :aria-pressed="showExplorer" aria-label="切换工作区文件浏览栏" title="工作区文件与代码预览" @click="showExplorer = !showExplorer"><UiIcon name="folder" :size="16" /></button>
           <button v-if="snapshot?.runs.length" type="button" class="icon-button" aria-label="导出当前会话为 Markdown" title="导出为 Markdown" @click="exportCurrentSession"><UiIcon name="download" :size="16" /></button>
@@ -1132,10 +1138,13 @@ onUnmounted(() => {
         :workspace="snapshot.session.workspace"
         :directories="explorerDirectories"
         v-model:width="explorerWidth"
+        v-model:active-tab="explorerTab"
         :change-revision="explorerChangeRevision"
         :mention-disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging"
+        :git-disabled="!!current || submitting || !!pending || loading || workspaceChanging"
         @close="showExplorer = false"
         @mention="mentionFromExplorer"
+        @worktree-changed="onWorktreeChanged"
       />
       </div>
     </main>

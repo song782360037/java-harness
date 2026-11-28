@@ -33,6 +33,22 @@ export interface WorktreeView {
   worktree: SessionWorktree | null; status: WorktreeStatus | null
 }
 export interface WorktreeMutation { session: Session; worktree: WorktreeView }
+export interface GitChangedFile {
+  path: string; originalPath: string; status: string; staged: boolean; unstaged: boolean; untracked: boolean
+}
+export interface GitRecentCommit { sha: string; summary: string; relativeTime: string }
+export interface SessionGitStatus {
+  isRepo: boolean; reason: string; repoRoot: string; branch: string; headCommit: string
+  files: GitChangedFile[]; recentCommits: GitRecentCommit[]
+  worktree: SessionWorktree | null; aheadCount: number; behindCount: number
+}
+export interface GitFileDiff {
+  path: string; staged: boolean; untracked: boolean; binary: boolean; truncated: boolean; patch: string
+}
+export interface GitCommitResult { sha: string; summary: string; branch: string }
+export interface GitCommitResponse { commit: GitCommitResult; status: SessionGitStatus }
+export interface GitMergeResult { merged: boolean; alreadyUpToDate: boolean; headCommit: string; message: string }
+export interface WorktreeMergeResponse { merge: GitMergeResult; session: Session; worktree: WorktreeView }
 export const reasoningOptions = [
   { value: '', label: '服务默认', short: '服务默认' }, { value: 'none', label: '关闭 · none', short: '关闭' },
   { value: 'minimal', label: '最低 · minimal', short: '最低' }, { value: 'low', label: '低 · low', short: '低' },

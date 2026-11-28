@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api } from './api'
+import { api, type WorktreeMutation } from './api'
+import GitChangesPanel from './GitChangesPanel.vue'
 import type { FileEntry } from './composer'
 import { mentionLabel } from './composer'
 import {
@@ -21,13 +22,26 @@ const props = defineProps<{
   width: number
   changeRevision: number
   mentionDisabled: boolean
+  activeTab?: 'files' | 'git'
+  gitDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
   'update:width': [value: number]
+  'update:activeTab': [value: 'files' | 'git']
   mention: [entry: FileEntry]
+  worktreeChanged: [mutation: WorktreeMutation]
 }>()
+
+const tab = ref<'files' | 'git'>(props.activeTab || 'files')
+const gitPanel = ref<{ refresh(): Promise<void> }>()
+watch(() => props.activeTab, value => { if (value) tab.value = value })
+watch(() => props.sessionId, id => { if (!id && tab.value === 'git') selectTab('files') })
+function selectTab(next: 'files' | 'git') {
+  tab.value = next
+  emit('update:activeTab', next)
+}
 
 const MIN_WIDTH = 320
 const MAX_WIDTH = 760
@@ -329,16 +343,27 @@ onUnmounted(() => {
     ></div>
 
     <header class="explorer-header">
-      <div class="explorer-title">
-        <UiIcon name="folder" :size="15" />
-        <strong>工作区文件</strong>
+      <div class="explorer-tabs" role="tablist" aria-label="工作区侧栏模式">
+        <button type="button" role="tab" class="explorer-tab" :class="{ active: tab === 'files' }" :aria-selected="tab === 'files'" @click="selectTab('files')"><UiIcon name="folder" :size="14" /><span>文件</span></button>
+        <button v-if="sessionId" type="button" role="tab" class="explorer-tab" :class="{ active: tab === 'git' }" :aria-selected="tab === 'git'" @click="selectTab('git')"><UiIcon name="branch" :size="14" /><span>Git 变更</span></button>
       </div>
       <div class="explorer-actions">
-        <button type="button" class="icon-button" aria-label="刷新文件树" title="刷新" @click="refreshAll"><UiIcon name="refresh" :size="15" /></button>
-        <button type="button" class="icon-button" aria-label="关闭文件浏览器" title="关闭" @click="emit('close')"><UiIcon name="close" :size="16" /></button>
+        <button type="button" class="icon-button" aria-label="刷新" title="刷新" @click="tab === 'git' ? gitPanel?.refresh() : refreshAll()"><UiIcon name="refresh" :size="15" /></button>
+        <button type="button" class="icon-button" aria-label="关闭工作区侧栏" title="关闭" @click="emit('close')"><UiIcon name="close" :size="16" /></button>
       </div>
     </header>
 
+    <GitChangesPanel
+      v-if="tab === 'git' && sessionId"
+      ref="gitPanel"
+      :session-id="sessionId"
+      :workspace="workspace"
+      :change-revision="changeRevision"
+      :disabled="!!gitDisabled"
+      @worktree-changed="emit('worktreeChanged', $event)"
+    />
+
+    <template v-else>
     <div class="explorer-search">
       <UiIcon name="search" :size="14" />
       <input v-model="search" type="text" placeholder="按文件名快速定位…" aria-label="过滤工作区文件" autocomplete="off" />
@@ -473,10 +498,39 @@ onUnmounted(() => {
         </div>
       </section>
     </div>
+    </template>
   </aside>
 </template>
 
 <style scoped>
+.explorer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.explorer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0.5px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.explorer-tab:hover {
+  color: var(--text);
+  background: var(--subtle);
+}
+.explorer-tab.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
 .workspace-explorer {
   position: relative;
   display: flex;

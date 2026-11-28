@@ -19,6 +19,7 @@ import dev.javaharness.adapters.settings.JdbcSettingsStore;
 import dev.javaharness.adapters.settings.LocalSecretCipher;
 import dev.javaharness.adapters.usage.LocalAgentUsageReader;
 import dev.javaharness.adapters.workspace.FileChangeService;
+import dev.javaharness.adapters.workspace.GitChangesManager;
 import dev.javaharness.adapters.workspace.GitWorktreeManager;
 import dev.javaharness.adapters.workspace.GitWorktreeStore;
 import dev.javaharness.adapters.workspace.RunArtifacts;
@@ -37,6 +38,7 @@ import dev.javaharness.server.service.ExternalAgentCatalog;
 import dev.javaharness.server.service.ExternalAgentRuns;
 import dev.javaharness.server.service.FlowOrchestrator;
 import dev.javaharness.server.service.FlowService;
+import dev.javaharness.server.service.GitChangesService;
 import dev.javaharness.server.service.LlmApprovalJudge;
 import dev.javaharness.server.service.MemoryService;
 import dev.javaharness.server.service.PromptOptimizationService;
@@ -130,6 +132,13 @@ public class RuntimeConfiguration {
                 new GitWorktreeManager(Path.of(directory)),
                 sessions,
                 new TransactionTemplate(transactions));
+    }
+
+    @Bean
+    @DependsOnDatabaseInitialization
+    GitChangesService gitChangesService(
+            JdbcTemplate jdbc, WorktreeService worktrees, SessionStore sessions) {
+        return new GitChangesService(new GitChangesManager(), new GitWorktreeStore(jdbc), worktrees, sessions);
     }
 
     @Bean

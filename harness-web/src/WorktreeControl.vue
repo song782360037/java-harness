@@ -14,6 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   changed: [mutation: WorktreeMutation]
   refresh: []
+  openGit: []
 }>()
 
 const root = ref<HTMLElement>()
@@ -194,6 +195,10 @@ onUnmounted(() => {
             </dd>
           </div>
         </dl>
+
+        <div class="worktree-quick-actions">
+          <button type="button" class="worktree-secondary-button" @click="open = false; emit('openGit')">查看变更 / 提交与合并</button>
+        </div>
 
         <div class="worktree-remove-box">
           <label class="worktree-check">
@@ -405,6 +410,24 @@ onUnmounted(() => {
 }
 .text-warn {
   color: var(--warning, #b45309);
+}
+.worktree-quick-actions {
+  display: flex;
+}
+.worktree-secondary-button {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0.5px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.worktree-secondary-button:hover {
+  border-color: var(--accent);
 }
 .worktree-remove-box {
   padding-top: 10px;
