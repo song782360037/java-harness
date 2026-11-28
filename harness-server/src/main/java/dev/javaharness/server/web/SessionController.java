@@ -6,6 +6,7 @@ import dev.javaharness.server.service.ExternalAgentRuns;
 import dev.javaharness.server.service.FlowService;
 import dev.javaharness.server.service.SessionNamingService;
 import dev.javaharness.server.service.WorkspaceDirectories;
+import dev.javaharness.server.service.WorktreeService;
 import dev.javaharness.spi.HarnessException;
 import dev.javaharness.spi.model.ModelRequest;
 import dev.javaharness.spi.model.ModelSelection;
@@ -46,6 +47,7 @@ public class SessionController {
     private final BotService bots;
     private final ComposerInputService inputs;
     private final ExternalAgentRuns external;
+    private final WorktreeService worktrees;
 
     public SessionController(
             SessionStore store,
@@ -55,7 +57,8 @@ public class SessionController {
             FlowService flows,
             BotService bots,
             ComposerInputService inputs,
-            ExternalAgentRuns external) {
+            ExternalAgentRuns external,
+            WorktreeService worktrees) {
         this.store = store;
         this.engine = engine;
         this.directories = directories;
@@ -64,9 +67,22 @@ public class SessionController {
         this.bots = bots;
         this.inputs = inputs;
         this.external = external;
+        this.worktrees = worktrees;
     }
 
-    public record CreateSession(String title, String workspace, String workspaceId) {}
+    public record CreateSession(
+            String title,
+            String workspace,
+            String workspaceId,
+            Boolean useWorktree,
+            String branchName,
+            String baseRef) {
+        public CreateSession(String title, String workspace, String workspaceId) {
+            this(title, workspace, workspaceId, false, null, null);
+        }
+    }
+
+    public record DeleteSession(boolean forceWorktree, boolean deleteBranch) {}
 
     public record ChangeWorkspace(String workspace, String workspaceId) {}
 
@@ -98,9 +114,21 @@ public class SessionController {
     @PostMapping(value = "/sessions", consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public Session create(@RequestBody CreateSession request) {
-        return request.workspaceId() == null
+        Session created = request.workspaceId() == null
                 ? store.createSession(request.title(), directories.normalize(request.workspace()))
                 : store.createSessionInWorkspace(request.title(), request.workspaceId());
+        if (!Boolean.TRUE.equals(request.useWorktree())) return created;
+        try {
+            return worktrees.enable(created.id(), request.branchName(), request.baseRef())
+                    .session();
+        } catch (RuntimeException error) {
+            try {
+                store.deleteSession(created.id());
+            } catch (RuntimeException ignored) {
+                /* 尽力清理刚创建的空会话，保留原始异常。 */
+            }
+            throw error;
+        }
     }
 
     @PostMapping(value = "/sessions/{id}/workspace", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -155,9 +183,13 @@ public class SessionController {
     /** Delete the session and its history; active runs must be stopped first. */
     @PostMapping("/sessions/{id}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable String id) {
+    public void delete(@PathVariable String id, @RequestBody(required = false) DeleteSession request) {
         flows.requireOrdinary(id);
         bots.requireOrdinary(id);
+        worktrees.cleanupBeforeDeleteSession(
+                id,
+                request != null && request.forceWorktree(),
+                request != null && request.deleteBranch());
         store.deleteSession(id);
     }
 

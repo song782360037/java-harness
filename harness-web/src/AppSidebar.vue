@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, type Session, type SessionSearchHit, type Workspace } from './api'
+import { api, type Session, type SessionSearchHit, type SessionWorktree, type Workspace } from './api'
 import SessionDeleteDialog from './SessionDeleteDialog.vue'
 import SessionRenameDialog from './SessionRenameDialog.vue'
 import SidebarResize from './SidebarResize.vue'
@@ -9,6 +9,7 @@ import UiIcon from './UiIcon.vue'
 const props = defineProps<{
   sessions: Session[]
   workspaces: Workspace[]
+  worktrees?: Record<string, SessionWorktree>
   selectedId: string
   activePage: 'chat' | 'automations' | 'memories' | 'flows' | 'bots'
   waitingFlowCount: number
@@ -233,7 +234,7 @@ onUnmounted(() => {
       <section v-for="[path, group] in sessionGroups" :key="path" class="session-group" :class="{ collapsed: collapsedGroups.has(path) && !sessionSearch }">
         <h2 class="workspace-group-heading"><button class="group-toggle" :title="group.directories.join('\n') || group.label" :aria-expanded="!collapsedGroups.has(path) || !!sessionSearch" @click="toggleGroup(path)"><UiIcon v-if="path" :name="group.icon" :style="{ color: group.color }" :size="16" /><span>{{ group.label }}</span></button><button v-if="path" class="icon-button workspace-add" :disabled="loading || submitting || workspaceChanging" :aria-label="`在 ${group.label} 新建会话`" title="新建会话" @click="emit('createWorkspaceSession', path)"><UiIcon name="plus" :size="14" /></button></h2>
         <div v-for="session in group.sessions" v-show="!collapsedGroups.has(path) || !!sessionSearch" :key="session.id" class="session-row" :class="{ selected: session.id === selectedId && activePage === 'chat', 'menu-open': sessionMenuId === session.id }">
-          <button class="session-item" :disabled="submitting || loading || settingsBusy || workspaceChanging" :aria-current="session.id === selectedId && activePage === 'chat' ? 'page' : undefined" :title="contentSnippets.get(session.id) || session.title" @click="emit('selectSession', session.id)"><span class="session-item-copy"><span class="session-item-title">{{ session.title }}</span><small v-if="contentSnippets.get(session.id)" class="session-item-snippet">{{ contentSnippets.get(session.id) }}</small></span><span v-if="session.id === selectedId && currentRunning" class="activity-dot" aria-label="任务运行中"></span></button>
+          <button class="session-item" :disabled="submitting || loading || settingsBusy || workspaceChanging" :aria-current="session.id === selectedId && activePage === 'chat' ? 'page' : undefined" :title="contentSnippets.get(session.id) || (worktrees?.[session.id] ? `${session.title} · Worktree ${worktrees[session.id]!.branchName}` : session.title)" @click="emit('selectSession', session.id)"><span class="session-item-copy"><span class="session-item-title">{{ session.title }}</span><small v-if="contentSnippets.get(session.id)" class="session-item-snippet">{{ contentSnippets.get(session.id) }}</small></span><span v-if="worktrees?.[session.id]" class="session-worktree-badge" :title="`Worktree 分支：${worktrees[session.id]!.branchName}`" aria-label="Git Worktree 隔离"><UiIcon name="branch" :size="12" /></span><span v-if="session.id === selectedId && currentRunning" class="activity-dot" aria-label="任务运行中"></span></button>
           <button class="icon-button session-more" :disabled="loading || workspaceChanging" :aria-label="`更多操作：${session.title}`" title="更多操作" aria-haspopup="menu" :aria-expanded="sessionMenuId === session.id" :aria-controls="sessionMenuId === session.id ? `session-menu-${session.id}` : undefined" @click="toggleSessionMenu(session, $event)"><UiIcon name="more" :size="16" /></button>
         </div>
       </section>
@@ -249,10 +250,18 @@ onUnmounted(() => {
     </div>
   </Teleport>
   <SessionRenameDialog v-if="renamingSession" :session="renamingSession" @saved="emit('sessionRenamed', $event)" @close="closeRename" />
-  <SessionDeleteDialog v-if="deletingSession" :session="deletingSession" @deleted="emit('sessionDeleted', $event)" @close="closeDelete" />
+  <SessionDeleteDialog v-if="deletingSession" :session="deletingSession" :worktree="worktrees?.[deletingSession.id] ?? null" @deleted="emit('sessionDeleted', $event)" @close="closeDelete" />
 </template>
 
 <style scoped>
+.session-worktree-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  opacity: 0.85;
+  flex-shrink: 0;
+}
 .session-item-copy {
   display: flex;
   flex-direction: column;

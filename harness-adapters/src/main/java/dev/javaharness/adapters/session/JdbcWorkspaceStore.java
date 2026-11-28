@@ -123,6 +123,12 @@ final class JdbcWorkspaceStore {
                             Integer.class,
                             WorkspaceRoots.encode(current.directories()));
                     if (active > 0 || pending > 0) throw new HarnessException("BUSY", "工作区有运行中的任务或待审核修改，请处理完成后再调整目录");
+                    Integer isolated = jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM harness_session_worktree w JOIN harness_session s ON s.id=w.session_id WHERE s.workspace_id=?",
+                            Integer.class,
+                            key);
+                    if (isolated != null && isolated > 0)
+                        throw new HarnessException("BUSY", "工作区下有会话正在使用 Git Worktree 隔离，请先移除隔离后再调整目录");
                 }
                 jdbc.update(
                         "UPDATE harness_workspace SET name=?,roots=?,icon=?,color=?,revision=revision+1 WHERE id=?",
@@ -133,7 +139,13 @@ final class JdbcWorkspaceStore {
                         key);
                 for (Session session : allSessions.get()) {
                     if (!session.workspaceId().equals(key)) continue;
-                    jdbc.update("UPDATE harness_session SET workspace=? WHERE id=?", roots, session.id());
+                    Integer hasWorktree = jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM harness_session_worktree WHERE session_id=?",
+                            Integer.class,
+                            session.id());
+                    if (hasWorktree == null || hasWorktree == 0) {
+                        jdbc.update("UPDATE harness_session SET workspace=? WHERE id=?", roots, session.id());
+                    }
                     events.append(session.id(), null, "WORKSPACE", null, "工作区已更新");
                 }
             }

@@ -19,6 +19,8 @@ import dev.javaharness.adapters.settings.JdbcSettingsStore;
 import dev.javaharness.adapters.settings.LocalSecretCipher;
 import dev.javaharness.adapters.usage.LocalAgentUsageReader;
 import dev.javaharness.adapters.workspace.FileChangeService;
+import dev.javaharness.adapters.workspace.GitWorktreeManager;
+import dev.javaharness.adapters.workspace.GitWorktreeStore;
 import dev.javaharness.adapters.workspace.RunArtifacts;
 import dev.javaharness.core.DefaultAgentEngine;
 import dev.javaharness.server.service.AutomationService;
@@ -43,6 +45,7 @@ import dev.javaharness.server.service.SettingsService;
 import dev.javaharness.server.service.UnattendedSubmissions;
 import dev.javaharness.server.service.UsageStatisticsService;
 import dev.javaharness.server.service.WebSearchConfigResolver;
+import dev.javaharness.server.service.WorktreeService;
 import dev.javaharness.server.web.EventController;
 import dev.javaharness.spi.run.AgentEngine;
 import dev.javaharness.spi.run.RunConfigurationSource;
@@ -113,6 +116,20 @@ public class RuntimeConfiguration {
     @Bean
     RunArtifacts runArtifacts(FileChangeService changes, SessionStore sessions) {
         return new RunArtifacts(changes, sessions);
+    }
+
+    @Bean
+    @DependsOnDatabaseInitialization
+    WorktreeService worktreeService(
+            JdbcTemplate jdbc,
+            PlatformTransactionManager transactions,
+            SessionStore sessions,
+            @Value("${harness.worktrees.directory:./data/worktrees}") String directory) {
+        return new WorktreeService(
+                new GitWorktreeStore(jdbc),
+                new GitWorktreeManager(Path.of(directory)),
+                sessions,
+                new TransactionTemplate(transactions));
     }
 
     @Bean

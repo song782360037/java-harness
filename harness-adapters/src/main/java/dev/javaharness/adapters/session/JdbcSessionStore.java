@@ -186,6 +186,7 @@ public final class JdbcSessionStore implements SessionStore {
             jdbc.update("DELETE FROM harness_model_step WHERE run_id IN (" + runs + ")", sessionId);
             jdbc.update("DELETE FROM harness_conversation WHERE run_id IN (" + runs + ")", sessionId);
             jdbc.update("DELETE FROM harness_event WHERE session_id=?", sessionId);
+            jdbc.update("DELETE FROM harness_session_worktree WHERE session_id=?", sessionId);
             jdbc.update("DELETE FROM harness_run WHERE session_id=?", sessionId);
             jdbc.update("DELETE FROM harness_session WHERE id=?", sessionId);
         });
@@ -217,6 +218,7 @@ public final class JdbcSessionStore implements SessionStore {
             String active = jdbc.queryForObject(
                     "SELECT active_run_id FROM harness_session WHERE id=?", String.class, sessionId);
             if (active != null) throw new HarnessException("BUSY", "请先停止当前任务，再切换工作区");
+            requireNoWorktree(sessionId);
             jdbc.update(
                     "UPDATE harness_session SET workspace=?,workspace_id=? WHERE id=?",
                     workspace,
@@ -225,6 +227,27 @@ public final class JdbcSessionStore implements SessionStore {
             appendEvent(sessionId, null, "WORKSPACE", null, "会话工作区已更新");
             return session(sessionId);
         });
+    }
+
+    @Override
+    public synchronized Session replaceWorkspacePath(String sessionId, String workspace) {
+        JdbcWorkspaceStore.checkWorkspace(workspace);
+        return tx.execute(status -> {
+            session(sessionId);
+            String active = jdbc.queryForObject(
+                    "SELECT active_run_id FROM harness_session WHERE id=?", String.class, sessionId);
+            if (active != null) throw new HarnessException("BUSY", "请先停止当前任务，再变更工作目录");
+            jdbc.update("UPDATE harness_session SET workspace=? WHERE id=?", workspace, sessionId);
+            appendEvent(sessionId, null, "WORKSPACE", null, "会话工作目录已更新");
+            return session(sessionId);
+        });
+    }
+
+    private void requireNoWorktree(String sessionId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM harness_session_worktree WHERE session_id=?", Integer.class, sessionId);
+        if (count != null && count > 0)
+            throw new HarnessException("CONFLICT", "当前会话正在使用 Git Worktree 隔离，请先移除隔离后再切换工作区");
     }
 
     @Override
@@ -251,6 +274,7 @@ public final class JdbcSessionStore implements SessionStore {
             session(sessionId);
             if (jdbc.queryForObject("SELECT active_run_id FROM harness_session WHERE id=?", String.class, sessionId)
                     != null) throw new HarnessException("BUSY", "请先停止当前任务，再切换工作区");
+            requireNoWorktree(sessionId);
             String key = workspaceId == null || workspaceId.isEmpty() ? null : workspaceId;
             String roots = key == null
                     ? ""

@@ -36,6 +36,8 @@ management:
 harness:
   plugins:
     directory: ${HARNESS_PLUGIN_DIRECTORY:./data/plugins}
+  worktrees:
+    directory: ${HARNESS_WORKTREE_DIRECTORY:./data/worktrees}
   settings:
     key-file: ${HARNESS_SETTINGS_KEY_FILE:./data/settings.key}
   usage:

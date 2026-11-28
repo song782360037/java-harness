@@ -20,6 +20,19 @@ export interface ApprovalReviewerSettings {
 }
 export interface ApprovalRules { revision: number; deny: string[]; ask: string[]; allow: string[] }
 export interface Workspace { id: string; name: string; directories: string[]; icon: string; color: string; revision: number }
+export interface SessionWorktree {
+  sessionId: string; workspaceId: string; repoRoot: string; worktreePath: string
+  branchName: string; baseRef: string; createdAt: string
+}
+export interface WorktreeStatus {
+  exists: boolean; branch: string; headCommit: string; dirtyCount: number; aheadCount: number; behindCount: number
+}
+export interface WorktreeView {
+  enabled: boolean; eligible: boolean; reason: string; repoRoot: string
+  currentBranch: string; suggestedBranch: string
+  worktree: SessionWorktree | null; status: WorktreeStatus | null
+}
+export interface WorktreeMutation { session: Session; worktree: WorktreeView }
 export const reasoningOptions = [
   { value: '', label: '服务默认', short: '服务默认' }, { value: 'none', label: '关闭 · none', short: '关闭' },
   { value: 'minimal', label: '最低 · minimal', short: '最低' }, { value: 'low', label: '低 · low', short: '低' },

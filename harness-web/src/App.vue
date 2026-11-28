@@ -17,6 +17,7 @@ import ComposerAttachments from './ComposerAttachments.vue'
 import PromptOptimizer from './PromptOptimizer.vue'
 import ComposerSelectors from './ComposerSelectors.vue'
 import TokenUsageRing from './TokenUsageRing.vue'
+import WorktreeControl from './WorktreeControl.vue'
 import WorkspaceSettings from './WorkspaceSettings.vue'
 import UiIcon from './UiIcon.vue'
 
@@ -32,7 +33,8 @@ import { modifierKeyLabel, preferences, shouldSendPrompt } from './preferences'
 import { isPaletteShortcut } from './commandPalette'
 import { downloadSessionMarkdown } from './sessionExport'
 import { api, ApiError, isActive, normalizeReasoningDepth, upload, type Run, type RunEvent,
-  type Session, type Snapshot, type Submission, type ModelProfile, type Workspace, type ApprovalMode } from './api'
+  type Session, type SessionWorktree, type Snapshot, type Submission, type ModelProfile, type Workspace, type ApprovalMode, type WorktreeMutation, type WorktreeView } from './api'
+import { resolveExplorerDirectories } from './worktree'
 import { addMention, attachmentProblem, attachmentsOnlyPrompt, droppedFiles, isImage, isLongPaste, mentionLabel, MAX_ATTACHMENTS, MAX_MENTIONS, nextPastedName, removeFileMentionQuery,
   type Attachment, type DraftAttachment, type FileEntry } from './composer'
 import { draftSession } from './workspaces'
@@ -65,17 +67,46 @@ const explorerWidth = ref(Number.isFinite(savedExplorerWidth) && savedExplorerWi
 watch(explorerWidth, value => storageSet('harness.explorer.width', String(value)))
 const explorerDirectories = computed(() => {
   const workspace = workspaces.value.find(value => value.id === snapshot.value?.session.workspaceId)
-  if (workspace?.directories.length) return workspace.directories
-  const raw = snapshot.value?.session.workspace || ''
-  if (!raw) return []
-  if (raw.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(raw)
-      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
-    } catch { return [] }
-  }
-  return [raw]
+  return resolveExplorerDirectories(snapshot.value?.session.workspace || '', workspace?.directories || [])
 })
+const sessionWorktrees = ref<Record<string, SessionWorktree>>({})
+const worktreeView = ref<WorktreeView | null>(null)
+const worktreeLoading = ref(false)
+let worktreeRequestSeq = 0
+async function loadWorktrees() {
+  try {
+    const items = await api<SessionWorktree[]>('/worktrees')
+    const mapped: Record<string, SessionWorktree> = {}
+    for (const item of items) mapped[item.sessionId] = item
+    sessionWorktrees.value = mapped
+  } catch { /* 保持已有 Worktree 标记，等待下次同步 */ }
+}
+async function loadSessionWorktree(id: string) {
+  const seq = ++worktreeRequestSeq
+  if (!id) { worktreeView.value = null; worktreeLoading.value = false; return }
+  worktreeLoading.value = true
+  try {
+    const view = await api<WorktreeView>(`/sessions/${id}/worktree`)
+    if (seq === worktreeRequestSeq && id === selectedId.value) worktreeView.value = view
+  } catch {
+    if (seq === worktreeRequestSeq && id === selectedId.value) worktreeView.value = null
+  } finally {
+    if (seq === worktreeRequestSeq) worktreeLoading.value = false
+  }
+}
+async function onWorktreeChanged(mutation: WorktreeMutation) {
+  draftMentions.value = []
+  worktreeView.value = mutation.worktree
+  const next = { ...sessionWorktrees.value }
+  if (mutation.worktree.enabled && mutation.worktree.worktree) next[mutation.session.id] = mutation.worktree.worktree
+  else delete next[mutation.session.id]
+  sessionWorktrees.value = next
+  sessions.value = sessions.value.map(value => value.id === mutation.session.id ? mutation.session : value)
+  if (snapshot.value?.session.id === mutation.session.id) {
+    snapshot.value = { ...snapshot.value, session: mutation.session }
+    try { await refresh(mutation.session.id, revision) } catch { /* 等待后续事件同步 */ }
+  }
+}
 const explorerChangeRevision = computed(() => Object.values(changeRevisions.value).reduce((sum, value) => sum + value, 0))
 function mentionFromExplorer(entry: FileEntry) {
   const next = addMention(draftMentions.value, entry)
@@ -148,6 +179,11 @@ function sessionRenamed(session: Session) {
 // 删除成功后移除列表项；删除的是当前会话时，断开实时连接并切换到下一个会话或回到空白页。
 async function sessionDeleted(session: { id: string }) {
   sessions.value = sessions.value.filter(value => value.id !== session.id)
+  if (sessionWorktrees.value[session.id]) {
+    const next = { ...sessionWorktrees.value }
+    delete next[session.id]
+    sessionWorktrees.value = next
+  }
   storageSet(`harness.pending.${session.id}`, null)
   saveDraft(session.id, '')
   if (session.id !== selectedId.value) return
@@ -386,6 +422,11 @@ const pending = ref<Submission | null>(null)
 const timeline = ref<HTMLElement>()
 const awayFromLatest = ref(false)
 const current = computed(() => snapshot.value?.runs.find(isActive))
+watch(() => !!current.value, (active, wasActive) => {
+  if (wasActive && !active && selectedId.value && worktreeView.value?.enabled) {
+    void loadSessionWorktree(selectedId.value)
+  }
+})
 watch(prompt, resizePrompt, { flush: 'post' })
 // 同步保存，避免会话切换后把上一条草稿写入新会话。
 watch(prompt, value => saveDraft(selectedId.value, value), { flush: 'sync' })
@@ -593,7 +634,11 @@ function follow(id: string, version: number) {
     if (event.type === 'FILE_CHANGE' && event.runId) changeRevisions.value[event.runId] = event.seq
     if (['COMMAND', 'PLUGIN'].includes(event.type) && event.runId) commandRevisions.value[event.runId] = event.seq
     if (event.type === 'QUESTION' && event.runId) questionRevisions.value[event.runId] = event.seq
-    if (event.type === 'WORKSPACE') void loadWorkspaces().catch(() => {})
+    if (event.type === 'WORKSPACE') {
+      void loadWorkspaces().catch(() => {})
+      void loadWorktrees()
+      if (selectedId.value === id) void loadSessionWorktree(id)
+    }
     if (event.seq > (snapshot.value?.lastSeq ?? 0)) scheduleRefresh(id, version)
   })
 }
@@ -651,6 +696,7 @@ async function selectSession(id: string, keepSnapshot = false) {
   if (!id) {
     storageSet('harness.session', null)
     snapshot.value = { session: draftSession(), runs: [], lastSeq: 0, usage: null }
+    worktreeView.value = null
     approvalMode.value = 'MANUAL'
     loading.value = false
     return
@@ -662,6 +708,7 @@ async function selectSession(id: string, keepSnapshot = false) {
       selectedProfileId.value = pending.value?.modelProfileId || session?.modelProfileId || 'default'
       reasoningEffort.value = normalizeReasoningDepth(pending.value?.reasoningEffort ?? (loaded?.runs.length ? session?.reasoningEffort || '' : selectedProfile.value?.reasoningEffort || ''))
       approvalMode.value = pending.value?.approvalMode || session?.approvalMode || 'MANUAL'
+      void loadSessionWorktree(id)
       follow(id, version)
     }
   } catch (cause) {
@@ -752,7 +799,10 @@ async function workspaceSaved(session: Session) {
       prompt.value = draft; selectedProfileId.value = profile; reasoningEffort.value = effort; approvalMode.value = approval
       if (fromHome) saveDraft('', '')
     }
-    else if (selectedId.value === session.id) await refresh(session.id, revision)
+    else if (selectedId.value === session.id) {
+      await refresh(session.id, revision)
+      void loadSessionWorktree(session.id)
+    }
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '刷新会话失败' }
 }
 // 刷新独立工作区列表，包括尚未创建会话的工作区。
@@ -760,6 +810,7 @@ async function loadWorkspaces() { workspaces.value = await api<Workspace[]>('/wo
 // 自动化在后台新建会话；打开其会话或窗口重新获得焦点时同步侧栏，失败时保留当前列表等待下次同步。
 async function reloadSessions() {
   try { sessions.value = await api<Session[]>('/sessions') } catch { /* 下次同步重试 */ }
+  void loadWorktrees()
 }
 function openAutomations() {
   if (isMobile.value) sidebarCollapsed.value = true
@@ -855,7 +906,7 @@ async function initialize() {
   loading.value = true
   error.value = ''
   try {
-    await Promise.all([loadProfiles(), loadExternalAgents()])
+    await Promise.all([loadProfiles(), loadExternalAgents(), loadWorktrees()])
     await loadWorkspaces()
     sessions.value = await api<Session[]>('/sessions')
     const stored = storageGet('harness.session')
@@ -967,6 +1018,7 @@ onUnmounted(() => {
     <AppSidebar
       :sessions="sessions"
       :workspaces="workspaces"
+      :worktrees="sessionWorktrees"
       :selected-id="selectedId"
       :active-page="activePage"
       :waiting-flow-count="waitingFlowCount"
@@ -997,6 +1049,15 @@ onUnmounted(() => {
         <div class="workspace-title"><button v-if="sidebarCollapsed" class="icon-button" aria-label="展开侧栏" title="展开侧栏" @click="sidebarCollapsed = false"><UiIcon name="panel" /></button><span class="header-breadcrumb">工作台 <span aria-hidden="true">/</span></span><h1>{{ snapshot?.session.title || '新对话' }}</h1></div>
         <div class="header-meta">
           <span v-if="selectedId && !connected" class="connection" title="正在重新连接">连接中</span>
+          <WorktreeControl
+            v-if="selectedId"
+            :session-id="selectedId"
+            :view="worktreeView"
+            :loading="worktreeLoading"
+            :disabled="!!current || submitting || !!pending || loading || workspaceChanging"
+            @changed="onWorktreeChanged"
+            @refresh="loadSessionWorktree(selectedId)"
+          />
           <button v-if="snapshot?.session.workspace" type="button" class="icon-button header-explorer-button" :class="{ active: showExplorer }" :aria-pressed="showExplorer" aria-label="切换工作区文件浏览栏" title="工作区文件与代码预览" @click="showExplorer = !showExplorer"><UiIcon name="folder" :size="16" /></button>
           <button v-if="snapshot?.runs.length" type="button" class="icon-button" aria-label="导出当前会话为 Markdown" title="导出为 Markdown" @click="exportCurrentSession"><UiIcon name="download" :size="16" /></button>
           <button type="button" class="header-command-button" :disabled="workspaceChanging || settingsBusy" aria-label="打开快速命令面板" :title="`快速命令与全文搜索 (${modifierKeyLabel} + K)`" @click="showCommandPalette = true"><UiIcon name="search" :size="14" /><kbd>{{ modifierKeyLabel }} K</kbd></button>
@@ -1053,7 +1114,7 @@ onUnmounted(() => {
           <p v-else-if="!externalComposer && !model?.configured && !loading" class="configuration-hint"><span>连接一个模型，即可开始对话</span><button type="button" @click="openSettings('models')">配置模型 <UiIcon name="chevron" :size="12" /></button></p>
           <div class="composer-actions">
             <ComposerAddMenu :disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging" :workspace="!!snapshot?.session.workspace" @files="addFiles" @mention="startMention" @command="startCommand" />
-            <ComposerSelectors :profiles="profiles" :model-id="selectedProfileId" :effort="reasoningEffort" :workspace-id="snapshot?.session.workspaceId || ''" :workspaces="workspaces" :disabled="submitting || !!pending || loading || workspaceChanging" :workspace-disabled="!!current" :workspace-only="externalComposer" :approval-mode="approvalMode" @model="chooseProfile" @effort="reasoningEffort = $event" @approval="approvalMode = $event" @settings="openSettings('models')" @workspace="chooseWorkspace" @browse="browseWorkspace()" @edit="browseWorkspace(workspaces.find(value => value.id === snapshot?.session.workspaceId))" />
+            <ComposerSelectors :profiles="profiles" :model-id="selectedProfileId" :effort="reasoningEffort" :workspace-id="snapshot?.session.workspaceId || ''" :workspaces="workspaces" :disabled="submitting || !!pending || loading || workspaceChanging" :workspace-disabled="!!current || !!worktreeView?.enabled" :workspace-only="externalComposer" :approval-mode="approvalMode" @model="chooseProfile" @effort="reasoningEffort = $event" @approval="approvalMode = $event" @settings="openSettings('models')" @workspace="chooseWorkspace" @browse="browseWorkspace()" @edit="browseWorkspace(workspaces.find(value => value.id === snapshot?.session.workspaceId))" />
             <TokenUsageRing v-if="!externalComposer" :usage="snapshot?.usage" :estimated="latestContext?.tokens ?? 0" :max-tokens="latestContext?.maxTokens ?? 0" />
             <PromptOptimizer v-if="!externalComposer" :text="prompt" :session-id="snapshot?.session.id || ''" :workspace="snapshot?.session.workspace || ''" :workspace-id="snapshot?.session.workspaceId || ''" :model-profile-id="selectedProfileId" :reasoning-effort="reasoningEffort" :mentions="draftMentions" :attachment-ids="draftAttachments.map(item => item.id)" :disabled="!model?.configured || !!current || submitting || !!pending || loading || workspaceChanging || attachmentsBlocked || showSettings || showAutomations || showMemories || showFlows || showBots" @busy="optimizingPrompt = $event" @error="optimizationError = $event" @apply="prompt = $event; nextTick(() => promptInput?.focus())" />
             <button v-if="current" type="button" class="send-button stop-button" :disabled="cancelling || current.status === 'CANCELLING'" :aria-label="current.status === 'CANCELLING' ? '正在停止' : '停止任务'" title="停止任务" @click="cancel"><UiIcon name="stop" :size="15" /></button>

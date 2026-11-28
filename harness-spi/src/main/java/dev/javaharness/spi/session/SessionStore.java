@@ -35,6 +35,10 @@ public interface SessionStore {
     Session createSession(String title, String workspace);
 
     Session updateWorkspace(String sessionId, String workspace);
+    /** Replace only the session's active working directory while keeping its reusable workspace binding intact. */
+    default Session replaceWorkspacePath(String sessionId, String workspace) {
+        throw new UnsupportedOperationException("replaceWorkspacePath");
+    }
     /** List reusable workspaces independently of their sessions. */
     List<Workspace> workspaces();
 
