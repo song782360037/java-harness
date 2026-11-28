@@ -3,6 +3,7 @@ package dev.javaharness.server.web;
 import dev.javaharness.adapters.attachment.AttachmentStore.Attachment;
 import dev.javaharness.adapters.workspace.WorkspaceBrowser;
 import dev.javaharness.adapters.workspace.WorkspaceFileSearch;
+import dev.javaharness.adapters.workspace.WorkspaceInstructionsLoader.InstructionFile;
 import dev.javaharness.adapters.workspace.WorkspacePromptTemplates.PromptTemplate;
 import dev.javaharness.server.service.ComposerInputService;
 import dev.javaharness.server.service.PromptOptimizationService;
@@ -92,6 +93,18 @@ public class ComposerController {
     @GetMapping("/workspaces/{id}/prompt-templates")
     public List<PromptTemplate> workspacePromptTemplates(@PathVariable String id) {
         return inputs.workspacePromptTemplates(id);
+    }
+
+    /** 读取会话工作区自动加载的项目指令文件列表（AGENTS.md / CLAUDE.md / .harness/instructions.md 等）。 */
+    @GetMapping("/sessions/{id}/instructions")
+    public List<InstructionFile> sessionInstructions(@PathVariable String id) {
+        return inputs.projectInstructions(id);
+    }
+
+    /** 草稿态读取工作区自动加载的项目指令文件列表。 */
+    @GetMapping("/workspaces/{id}/instructions")
+    public List<InstructionFile> workspaceInstructions(@PathVariable String id) {
+        return inputs.workspaceProjectInstructions(id);
     }
 
     @PostMapping(value = "/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

@@ -33,7 +33,7 @@ const WorkspaceExplorerPanel = defineAsyncComponent(() => import('./WorkspaceExp
 import { modifierKeyLabel, preferences, shouldSendPrompt } from './preferences'
 import { isPaletteShortcut } from './commandPalette'
 import { downloadSessionMarkdown } from './sessionExport'
-import { api, ApiError, isActive, normalizeReasoningDepth, upload, type PromptTemplate, type Run, type RunEvent,
+import { api, ApiError, isActive, normalizeReasoningDepth, upload, type ProjectInstructionFile, type PromptTemplate, type Run, type RunEvent,
   type Session, type SessionForkResult, type SessionRewindResult, type SessionWorktree, type Snapshot, type Submission, type ModelProfile, type Workspace, type ApprovalMode, type WorktreeMutation, type WorktreeView } from './api'
 import { resolveExplorerDirectories } from './worktree'
 import { addMention, attachmentProblem, attachmentsOnlyPrompt, droppedFiles, isImage, isLongPaste, mentionLabel, MAX_ATTACHMENTS, MAX_MENTIONS, nextPastedName, removeFileMentionQuery,
@@ -349,7 +349,15 @@ const defaultSuggestions = [
   { icon: 'branch', title: '梳理调用链', description: '连接模块，理清执行脉络', prompt: '分析项目的核心模块和调用关系，标明关键类与方法。' },
 ]
 const projectTemplates = ref<PromptTemplate[]>([])
+const projectInstructions = ref<ProjectInstructionFile[]>([])
+const showInstructionsDialog = ref(false)
+const instructionsDialog = ref<HTMLDialogElement>()
 let templateLoadSeq = 0
+async function openInstructionsDialog() {
+  showInstructionsDialog.value = true
+  await nextTick()
+  instructionsDialog.value?.showModal()
+}
 const suggestions = computed(() => {
   if (!projectTemplates.value.length) return defaultSuggestions
   return projectTemplates.value.slice(0, 3).map(item => ({
@@ -455,14 +463,16 @@ const latestContext = computed(() => [...(snapshot.value?.runs ?? [])].reverse()
 const snapshot = ref<Snapshot | null>(null)
 watch(() => [snapshot.value?.session.id || '', snapshot.value?.session.workspaceId || '', snapshot.value?.session.workspace || ''] as const, async ([sid, wid, ws]) => {
   const seq = ++templateLoadSeq
-  if (!ws) { projectTemplates.value = []; return }
-  const path = sid ? `/sessions/${sid}/prompt-templates` : wid ? `/workspaces/${wid}/prompt-templates` : ''
-  if (!path) { projectTemplates.value = []; return }
-  try {
-    const items = await api<PromptTemplate[]>(path)
-    if (seq === templateLoadSeq) projectTemplates.value = items
-  } catch {
-    if (seq === templateLoadSeq) projectTemplates.value = []
+  if (!ws) { projectTemplates.value = []; projectInstructions.value = []; return }
+  const prefix = sid ? `/sessions/${sid}` : wid ? `/workspaces/${wid}` : ''
+  if (!prefix) { projectTemplates.value = []; projectInstructions.value = []; return }
+  const [templates, instructions] = await Promise.all([
+    api<PromptTemplate[]>(`${prefix}/prompt-templates`).catch(() => [] as PromptTemplate[]),
+    api<ProjectInstructionFile[]>(`${prefix}/instructions`).catch(() => [] as ProjectInstructionFile[]),
+  ])
+  if (seq === templateLoadSeq) {
+    projectTemplates.value = templates
+    projectInstructions.value = instructions
   }
 }, { immediate: true })
 const selectedId = ref('')
@@ -1179,7 +1189,13 @@ onUnmounted(() => {
             <button v-else type="submit" class="send-button" :class="{ 'is-ready': sendReady }" :disabled="optimizingPrompt || loading || submitting || workspaceChanging || (!pending && (!canUseDraftRoute || !hasDraftContent || attachmentsBlocked || (!!selectedId && !snapshot)))" :aria-label="pending && !submitting ? '重试提交' : '发送消息'" :title="pending && !submitting ? '重试提交' : sendShortcutHint"><UiIcon :name="pending && !submitting ? 'refresh' : 'arrow'" :size="18" /></button>
           </div>
         </form>
-        <div class="composer-caption"><span>{{ sendShortcutHint }}</span></div>
+        <div class="composer-caption">
+          <span>{{ sendShortcutHint }}</span>
+          <button v-if="projectInstructions.length" type="button" class="project-instructions-pill" :title="`已自动加载项目规范：${projectInstructions.map(i => i.path).join('、')}`" @click="openInstructionsDialog">
+            <UiIcon name="file" :size="12" />
+            <span>已加载规范：{{ projectInstructions[0]!.path }}<template v-if="projectInstructions.length > 1"> +{{ projectInstructions.length - 1 }}</template></span>
+          </button>
+        </div>
         <div v-if="!snapshot?.runs.length && !loading && !launching" class="suggestion-list"><button v-for="item in suggestions" :key="item.title" :disabled="optimizingPrompt || submitting || !!pending" @click="useSuggestion(item.prompt)"><UiIcon :name="item.icon" :size="18" /><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><UiIcon class="suggestion-arrow" name="chevron" :size="13" /></button></div>
       </div>
       </div>
@@ -1217,6 +1233,22 @@ onUnmounted(() => {
     <dialog ref="workspaceDialog" class="workspace-dialog settings-page" aria-labelledby="workspace-dialog-title" @cancel="workspaceChanging && $event.preventDefault()" @close="browsingWorkspace = false">
       <header class="inspector-header"><h2 id="workspace-dialog-title">{{ editingWorkspace ? '编辑工作区' : '新建工作区' }}</h2><button type="button" class="icon-button" :disabled="workspaceChanging" aria-label="关闭工作区设置" @click="closeWorkspaceDialog"><UiIcon name="close" :size="20" /></button></header>
       <WorkspaceSettings v-if="browsingWorkspace" :session-id="snapshot?.session.id" initial-path="" :initial-workspace="editingWorkspace" :disabled="workspaceSyncing || !!current || submitting || !!pending || loading" @busy="workspaceSaving = $event" @saved="workspacePicked" @cancel="closeWorkspaceDialog" />
+    </dialog>
+    <dialog v-if="showInstructionsDialog" ref="instructionsDialog" class="rename-dialog instructions-dialog" aria-labelledby="instructions-dialog-title" @close="showInstructionsDialog = false">
+      <header class="instructions-dialog-head">
+        <h2 id="instructions-dialog-title">自动加载的项目规范（{{ projectInstructions.length }}）</h2>
+        <button type="button" class="icon-button" aria-label="关闭项目规范预览" @click="instructionsDialog?.close()"><UiIcon name="close" :size="18" /></button>
+      </header>
+      <p class="dialog-note">以下项目规则文件将在每次对话启动时自动注入模型上下文，用于遵循项目的构建、测试与代码风格约定。</p>
+      <div class="instructions-list">
+        <section v-for="item in projectInstructions" :key="item.path" class="instructions-item">
+          <div class="instructions-item-head">
+            <code>{{ item.path }}</code>
+            <small>{{ item.characters }} 字符<template v-if="item.truncated"> · 已截断</template></small>
+          </div>
+          <pre tabindex="0">{{ item.content }}</pre>
+        </section>
+      </div>
     </dialog>
     <SettingsPage v-if="showSettings" :initial-profile-id="selectedProfileId" :initial-section="settingsSection" :session="snapshot?.session" :workspaces="workspaces" :creating-workspace="creatingWorkspace" :workspace-disabled="!!current || submitting || !!pending || loading" @close="closeSettings" @busy="settingsBusy = $event" @saved="settingsSaved" @deleted="profileDeleted" @changed="loadProfiles().catch(() => {})" @workspace-saved="workspacePicked" />
     <CommandPalette
@@ -1290,5 +1322,77 @@ onUnmounted(() => {
   font-size: 10.5px;
   line-height: 1.3;
   color: var(--muted);
+}
+.project-instructions-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 10px;
+  padding: 1px 7px;
+  border: 0.5px solid var(--border);
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.project-instructions-pill:hover {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.instructions-dialog {
+  width: min(680px, calc(100vw - 32px));
+  max-height: 82vh;
+}
+.instructions-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.instructions-dialog-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.instructions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 58vh;
+  overflow: auto;
+  margin-top: 10px;
+}
+.instructions-item {
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  overflow: hidden;
+}
+.instructions-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 0.5px solid var(--border);
+  font-size: 12px;
+}
+.instructions-item-head code {
+  font-family: var(--mono);
+  color: var(--accent);
+}
+.instructions-item-head small {
+  color: var(--muted);
+}
+.instructions-item pre {
+  margin: 0;
+  padding: 10px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 </style>

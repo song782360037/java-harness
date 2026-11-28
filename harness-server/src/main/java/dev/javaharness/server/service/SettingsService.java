@@ -20,6 +20,7 @@ import dev.javaharness.adapters.workspace.GitWorkspaceTools;
 import dev.javaharness.adapters.workspace.LocalWorkspaceTools;
 import dev.javaharness.adapters.workspace.MultiWorkspaceTools;
 import dev.javaharness.adapters.workspace.ReviewWorkspaceTools;
+import dev.javaharness.adapters.workspace.WorkspaceInstructionsLoader;
 import dev.javaharness.adapters.workspace.WorkspaceRoots;
 import dev.javaharness.spi.HarnessException;
 import dev.javaharness.spi.ModelException;
@@ -287,7 +288,10 @@ public final class SettingsService implements RunConfigurationSource {
             }
         }
         var interactive = withInteraction(
-                extension, unattended.unattended(session.id()) ? null : questions, webSearch);
+                extension,
+                unattended.unattended(session.id()) ? null : questions,
+                webSearch,
+                WorkspaceInstructionsLoader.load(session.workspace()).promptBlock());
         var flowDecorator = flows;
         if (flowDecorator == null) return interactive;
         try {
@@ -318,18 +322,22 @@ public final class SettingsService implements RunConfigurationSource {
         this.webSearch = webSearch;
     }
 
-    /** Add the todo checklist, optional web tools, and when someone can answer, the question tool. */
+    /** Add the todo checklist, optional web tools, project instructions, and when someone can answer, the question tool. */
     private static RunExtension withInteraction(
             RunExtension extension,
             QuestionService questions,
-            java.util.function.Supplier<BotWebTools.SearchConfig> webSearch) {
+            java.util.function.Supplier<BotWebTools.SearchConfig> webSearch,
+            String projectInstructions) {
         return new RunExtension() {
             public String snapshot() {
                 return extension.snapshot();
             }
 
             public String instructions() {
-                return extension.instructions();
+                String base = extension.instructions();
+                if (projectInstructions == null || projectInstructions.isBlank()) return base;
+                if (base == null || base.isBlank()) return projectInstructions;
+                return base + "\n\n" + projectInstructions;
             }
 
             public void submitted(String runId) {

@@ -9,6 +9,8 @@ import dev.javaharness.adapters.redaction.SecretRedactor;
 import dev.javaharness.adapters.workspace.LocalWorkspaceTools;
 import dev.javaharness.adapters.workspace.WorkspaceBrowser;
 import dev.javaharness.adapters.workspace.WorkspaceFileSearch;
+import dev.javaharness.adapters.workspace.WorkspaceInstructionsLoader;
+import dev.javaharness.adapters.workspace.WorkspaceInstructionsLoader.InstructionFile;
 import dev.javaharness.adapters.workspace.WorkspacePromptTemplates;
 import dev.javaharness.adapters.workspace.WorkspacePromptTemplates.PromptTemplate;
 import dev.javaharness.adapters.workspace.WorkspaceRoots;
@@ -93,6 +95,17 @@ public final class ComposerInputService {
     /** 草稿态列出已保存工作区中的项目级快捷任务模板。 */
     public List<PromptTemplate> workspacePromptTemplates(String workspaceId) {
         return WorkspacePromptTemplates.load(workspace(workspaceId));
+    }
+
+    /** 列出已保存会话绑定工作区中自动生效的项目指令文件。 */
+    public List<InstructionFile> projectInstructions(String sessionId) {
+        return WorkspaceInstructionsLoader.load(sessions.snapshot(sessionId).session().workspace())
+                .files();
+    }
+
+    /** 草稿态列出已保存工作区中自动生效的项目指令文件。 */
+    public List<InstructionFile> workspaceProjectInstructions(String workspaceId) {
+        return WorkspaceInstructionsLoader.load(workspace(workspaceId)).files();
     }
 
     private WorkspaceBrowser.DirectoryView browseDirectory(String workspace, int root, String path) {
