@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, type ExternalAgentCommand } from './api'
+import { api, type ExternalAgentCommand, type PromptTemplate } from './api'
+import { expandPromptTemplate } from './commandOutput'
 import { completePluginCommand, fetchPluginCommands, matchingPluginCommands, slashCommandQuery, type PluginCommand } from './pluginCommands'
 import UiIcon from './UiIcon.vue'
-const props = defineProps<{ sessionId?: string; disabled: boolean; text: string; input?: HTMLTextAreaElement; agents: ExternalAgentCommand[] }>()
+const props = defineProps<{ sessionId?: string; workspaceId?: string; disabled: boolean; text: string; input?: HTMLTextAreaElement; agents: ExternalAgentCommand[] }>()
 const emit = defineEmits<{ select: [value: string] }>()
-const pluginCommands = ref<PluginCommand[]>([]), query = ref<string | null>(null), error = ref(''), loading = ref(false), active = ref(0)
+const pluginCommands = ref<PluginCommand[]>([]), templateCommands = ref<PluginCommand[]>([]), query = ref<string | null>(null), error = ref(''), loading = ref(false), active = ref(0)
 const panel = ref<HTMLElement>(), dismissedText = ref<string | null>(null)
 const availableHeight = ref(300)
 const open = computed(() => query.value !== null)
-const commands = computed<PluginCommand[]>(() => [...props.agents.filter(value => value.enabled), ...pluginCommands.value])
+const commands = computed<PluginCommand[]>(() => [
+  ...props.agents.filter(value => value.enabled),
+  ...templateCommands.value,
+  ...pluginCommands.value,
+])
 const matching = computed(() => matchingPluginCommands(commands.value, query.value || ''))
 const activeId = computed(() => open.value && !loading.value && matching.value[active.value] ? `plugin-command-${active.value}` : undefined)
 let generation = 0
@@ -17,13 +22,30 @@ let generation = 0
 // 使关闭或切换会话前发出的请求失效，不保留上一范围的候选项。
 function close(dismiss = false) {
   if (dismiss) dismissedText.value = props.input?.value ?? props.text
-  generation++; query.value = null; pluginCommands.value = []; loading.value = false; error.value = ''
+  generation++; query.value = null; pluginCommands.value = []; templateCommands.value = []; loading.value = false; error.value = ''
 }
 // 每次唤起重新读取启用选择，安装、停用或范围变化在下一次打开时生效。
 async function load() {
   const version = ++generation
-  pluginCommands.value = []; error.value = ''; loading.value = true
-  try { const values = await fetchPluginCommands(api, props.sessionId); if (version === generation) pluginCommands.value = values }
+  pluginCommands.value = []; templateCommands.value = []; error.value = ''; loading.value = true
+  const templatePath = props.sessionId
+    ? `/sessions/${props.sessionId}/prompt-templates`
+    : props.workspaceId ? `/workspaces/${props.workspaceId}/prompt-templates` : ''
+  try {
+    const [values, templates] = await Promise.all([
+      fetchPluginCommands(api, props.sessionId),
+      templatePath ? api<PromptTemplate[]>(templatePath).catch(() => [] as PromptTemplate[]) : Promise.resolve([] as PromptTemplate[]),
+    ])
+    if (version === generation) {
+      pluginCommands.value = values
+      templateCommands.value = templates.map(item => ({
+        id: item.id,
+        description: item.description,
+        templateContent: item.content,
+        sourcePath: item.sourcePath,
+      }))
+    }
+  }
   catch { if (version === generation) error.value = '插件命令读取失败。' }
   finally { if (version === generation) loading.value = false }
 }
@@ -45,9 +67,15 @@ function focus() { dismissedText.value = null; sync() }
 // 选择只填入草稿并恢复光标，发送仍由用户确认。
 async function choose(command: PluginCommand) {
   if (props.disabled || loading.value) return
-  const value = completePluginCommand(props.input?.value || props.text, command.id)
+  const raw = props.input?.value || props.text
+  const value = command.templateContent
+    ? expandPromptTemplate(raw, command.templateContent)
+    : completePluginCommand(raw, command.id)
   close(true); emit('select', value.text)
   await nextTick(); props.input?.focus(); props.input?.setSelectionRange(value.caret, value.caret)
+}
+function commandGroup(command: PluginCommand) {
+  return command.agentId ? '外部智能体' : command.templateContent ? '项目模板' : '插件命令'
 }
 // 在发送快捷键之前处理补全，输入法确认和修饰键回车继续遵循原来的规则。
 function keydown(event: KeyboardEvent): boolean {
@@ -89,9 +117,9 @@ defineExpose({ keydown, open, activeId })
     <p v-if="loading" role="status">正在读取命令…</p>
     <p v-if="error" role="alert">{{ error }} <button type="button" @mousedown.prevent @click="load">重试</button></p>
     <div v-if="!loading && matching.length" id="plugin-command-options" class="slash-command-options" role="listbox" aria-label="可用命令">
-      <template v-for="(command, index) in matching" :key="command.agentId ? `agent:${command.id}` : `plugin:${command.id}`">
-        <div v-if="index === 0 || !!matching[index - 1]?.agentId !== !!command.agentId" class="command-group" :class="{ 'has-divider': index > 0 }" role="presentation">{{ command.agentId ? '外部智能体' : '插件命令' }}</div>
-        <button :id="`plugin-command-${index}`" type="button" role="option" tabindex="-1" :aria-selected="active === index" :class="{ active: active === index }" :title="`/${command.id}: ${command.description}`" @mouseenter="active = index" @mousedown.prevent @click="choose(command)"><span><strong>/{{ command.id }}</strong><small>{{ command.description }}</small></span><UiIcon v-if="active === index" name="chevron" :size="15" /></button>
+      <template v-for="(command, index) in matching" :key="command.agentId ? `agent:${command.id}` : command.templateContent ? `tpl:${command.id}` : `plugin:${command.id}`">
+        <div v-if="index === 0 || commandGroup(matching[index - 1]!) !== commandGroup(command)" class="command-group" :class="{ 'has-divider': index > 0 }" role="presentation">{{ commandGroup(command) }}</div>
+        <button :id="`plugin-command-${index}`" type="button" role="option" tabindex="-1" :aria-selected="active === index" :class="{ active: active === index }" :title="command.sourcePath ? `${command.sourcePath}：${command.description}` : `/${command.id}: ${command.description}`" @mouseenter="active = index" @mousedown.prevent @click="choose(command)"><span><strong>/{{ command.id }}</strong><small>{{ command.description }}</small></span><UiIcon v-if="active === index" name="chevron" :size="15" /></button>
       </template>
     </div>
     <p v-else-if="!loading && !error" role="status">{{ commands.length ? '没有匹配的命令' : '暂无可用命令，可在设置 → 扩展中启用插件或外部智能体' }}</p>

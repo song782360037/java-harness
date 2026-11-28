@@ -53,6 +53,9 @@ export interface SessionForkResult { session: Session; copiedRuns: number }
 export interface SessionRewindResult {
   snapshot: Snapshot; removedRuns: number; revertedFiles: number; restoredPrompt: string
 }
+export interface PromptTemplate {
+  id: string; title: string; description: string; content: string; sourcePath: string
+}
 export const reasoningOptions = [
   { value: '', label: '服务默认', short: '服务默认' }, { value: 'none', label: '关闭 · none', short: '关闭' },
   { value: 'minimal', label: '最低 · minimal', short: '最低' }, { value: 'low', label: '低 · low', short: '低' },

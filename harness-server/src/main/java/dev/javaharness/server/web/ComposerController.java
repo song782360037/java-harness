@@ -3,6 +3,7 @@ package dev.javaharness.server.web;
 import dev.javaharness.adapters.attachment.AttachmentStore.Attachment;
 import dev.javaharness.adapters.workspace.WorkspaceBrowser;
 import dev.javaharness.adapters.workspace.WorkspaceFileSearch;
+import dev.javaharness.adapters.workspace.WorkspacePromptTemplates.PromptTemplate;
 import dev.javaharness.server.service.ComposerInputService;
 import dev.javaharness.server.service.PromptOptimizationService;
 import dev.javaharness.spi.HarnessException;
@@ -79,6 +80,18 @@ public class ComposerController {
     public WorkspaceBrowser.FilePreview workspaceFile(
             @PathVariable String id, @RequestParam(defaultValue = "1") int root, @RequestParam String path) {
         return inputs.previewWorkspaceFile(id, root, path);
+    }
+
+    /** 读取会话工作区中的项目快捷任务模板（.harness/prompts 与 .claude/commands）。 */
+    @GetMapping("/sessions/{id}/prompt-templates")
+    public List<PromptTemplate> sessionPromptTemplates(@PathVariable String id) {
+        return inputs.promptTemplates(id);
+    }
+
+    /** 草稿态读取工作区中的项目快捷任务模板。 */
+    @GetMapping("/workspaces/{id}/prompt-templates")
+    public List<PromptTemplate> workspacePromptTemplates(@PathVariable String id) {
+        return inputs.workspacePromptTemplates(id);
     }
 
     @PostMapping(value = "/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

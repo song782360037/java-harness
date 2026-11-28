@@ -1,4 +1,6 @@
-export interface PluginCommand { id: string; description: string; agentId?: string }
+export interface PluginCommand {
+  id: string; description: string; agentId?: string; templateContent?: string; sourcePath?: string
+}
 type CommandRequest = <T>(path: string) => Promise<T>
 
 // 仅补全消息开头的命令，保留普通路径、正文斜杠和已有参数的输入行为。

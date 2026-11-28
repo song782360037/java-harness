@@ -33,7 +33,7 @@ const WorkspaceExplorerPanel = defineAsyncComponent(() => import('./WorkspaceExp
 import { modifierKeyLabel, preferences, shouldSendPrompt } from './preferences'
 import { isPaletteShortcut } from './commandPalette'
 import { downloadSessionMarkdown } from './sessionExport'
-import { api, ApiError, isActive, normalizeReasoningDepth, upload, type Run, type RunEvent,
+import { api, ApiError, isActive, normalizeReasoningDepth, upload, type PromptTemplate, type Run, type RunEvent,
   type Session, type SessionForkResult, type SessionRewindResult, type SessionWorktree, type Snapshot, type Submission, type ModelProfile, type Workspace, type ApprovalMode, type WorktreeMutation, type WorktreeView } from './api'
 import { resolveExplorerDirectories } from './worktree'
 import { addMention, attachmentProblem, attachmentsOnlyPrompt, droppedFiles, isImage, isLongPaste, mentionLabel, MAX_ATTACHMENTS, MAX_MENTIONS, nextPastedName, removeFileMentionQuery,
@@ -343,11 +343,22 @@ async function loadSentAttachments(id: string, version: number, runs: number) {
     if (version === revision && request === sentAttachmentsRequest) { sentAttachments.value = values; sentAttachmentsKey = key }
   } catch { /* 下次刷新重试 */ }
 }
-const suggestions = [
+const defaultSuggestions = [
   { icon: 'folder', title: '了解项目', description: '从结构到入口，建立全局视图', prompt: '查看项目结构，读取构建配置，并结合源码解释程序入口。' },
   { icon: 'scan', title: '定位问题', description: '从现象出发，找到问题所在', prompt: '请帮我定位一个问题，先告诉我需要提供哪些错误信息和复现步骤。' },
   { icon: 'branch', title: '梳理调用链', description: '连接模块，理清执行脉络', prompt: '分析项目的核心模块和调用关系，标明关键类与方法。' },
 ]
+const projectTemplates = ref<PromptTemplate[]>([])
+let templateLoadSeq = 0
+const suggestions = computed(() => {
+  if (!projectTemplates.value.length) return defaultSuggestions
+  return projectTemplates.value.slice(0, 3).map(item => ({
+    icon: 'sparkles',
+    title: item.title,
+    description: item.description,
+    prompt: item.content,
+  }))
+})
 function useSuggestion(value: string) { prompt.value = value; promptInput.value?.focus() }
 // 输入框随草稿增长，超过上限后在框内滚动。
 function resizePrompt() {
@@ -442,6 +453,18 @@ function timelineLoaded() {
 // 输入框用量圆环以最近一次带 token 预算的请求为准。
 const latestContext = computed(() => [...(snapshot.value?.runs ?? [])].reverse().find(run => !!run.context?.maxTokens)?.context ?? null)
 const snapshot = ref<Snapshot | null>(null)
+watch(() => [snapshot.value?.session.id || '', snapshot.value?.session.workspaceId || '', snapshot.value?.session.workspace || ''] as const, async ([sid, wid, ws]) => {
+  const seq = ++templateLoadSeq
+  if (!ws) { projectTemplates.value = []; return }
+  const path = sid ? `/sessions/${sid}/prompt-templates` : wid ? `/workspaces/${wid}/prompt-templates` : ''
+  if (!path) { projectTemplates.value = []; return }
+  try {
+    const items = await api<PromptTemplate[]>(path)
+    if (seq === templateLoadSeq) projectTemplates.value = items
+  } catch {
+    if (seq === templateLoadSeq) projectTemplates.value = []
+  }
+}, { immediate: true })
 const selectedId = ref('')
 const draftCache = new Map<string, string>()
 const prompt = ref(readDraft(''))
@@ -1136,7 +1159,7 @@ onUnmounted(() => {
         <button v-if="awayFromLatest && snapshot?.runs.length" type="button" class="latest-message" @click="goToLatest"><UiIcon name="down" :size="14" />回到最新</button>
         <form class="composer" @submit.prevent="send" @dragover="onComposerDragover" @drop="onComposerDrop">
           <label class="sr-only" for="prompt">输入问题</label>
-          <PluginCommandPicker ref="pluginCommandPicker" :session-id="snapshot?.session.id" :disabled="optimizingPrompt || !!current || submitting || !!pending || loading || workspaceChanging || showSettings" :text="prompt" :input="promptInput" :agents="externalAgents" @select="prompt = $event" />
+          <PluginCommandPicker ref="pluginCommandPicker" :session-id="snapshot?.session.id" :workspace-id="snapshot?.session.workspaceId" :disabled="optimizingPrompt || !!current || submitting || !!pending || loading || workspaceChanging || showSettings" :text="prompt" :input="promptInput" :agents="externalAgents" @select="prompt = $event" />
           <MentionPicker ref="mentionPicker" :session-id="snapshot?.session.id" :workspace-id="snapshot?.session.workspaceId" :workspace="!!snapshot?.session.workspace" :multi-root="multiRoot" :disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging || showSettings" :text="prompt" :input="promptInput" @select="pickMention" />
           <ComposerAttachments :items="draftAttachments" :mentions="draftMentions" :multi-root="multiRoot" :disabled="optimizingPrompt || submitting || !!pending" @remove="removeAttachment" @remove-mention="removeMention" />
           <div class="composer-input">
