@@ -315,8 +315,9 @@ public final class JdbcMemoryStore {
     private int enqueue(String runId) {
         return tx.execute(transaction -> {
             var sources = jdbc.query(
-                    // Group chat member runs and flow item runs are not mined for memories.
+                    // Group chat, flow item, and bot hidden sessions are not mined for memories.
                     SOURCE_QUERY + "WHERE r.status='COMPLETED' AND s.group_id IS NULL AND s.flow_id IS NULL "
+                            + "AND s.bot_id IS NULL AND s.bot_task_id IS NULL "
                             + "AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND (?='' OR r.id=?) AND NOT EXISTS "
                             + "(SELECT 1 FROM harness_memory_job j WHERE j.run_id=r.id) ORDER BY r.created_at,r.id LIMIT 100",
                     SOURCE,
@@ -416,7 +417,7 @@ public final class JdbcMemoryStore {
         int total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM harness_run r JOIN harness_session s ON s.id=r.session_id WHERE r.status='COMPLETED' "
                         + "AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND s.group_id IS NULL "
-                        + "AND s.flow_id IS NULL",
+                        + "AND s.flow_id IS NULL AND s.bot_id IS NULL AND s.bot_task_id IS NULL",
                 Integer.class);
         int running = counts.getOrDefault("RUNNING", 0), completed = counts.getOrDefault("COMPLETED", 0);
         int failed = counts.getOrDefault("FAILED", 0), skipped = counts.getOrDefault("SKIPPED", 0);

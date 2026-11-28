@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import MarkdownContent from '../MarkdownContent.vue'
 import UiIcon from '../UiIcon.vue'
 import BotLookAvatar from '../bots/BotLookAvatar.vue'
 import BotMarkdownContent from '../bots/BotMarkdownContent.vue'
 import BotSkillFilesModal from '../bots/BotSkillFilesModal.vue'
 import BotSkillOfferCard from '../bots/BotSkillOfferCard.vue'
+import PhoneBotList from './PhoneBotList.vue'
+import PhoneDetailSheet, { type PhonePreviewFile, type PhoneSheetTab } from './PhoneDetailSheet.vue'
+import PhoneMiniAppModal from './PhoneMiniAppModal.vue'
+import PhonePairingView from './PhonePairingView.vue'
 import {
   botStatusLabel,
   extractBotApps,
   formatElapsed,
-  formatRoutineSchedule,
   formatTimeDivider,
   isImageMediaType,
   miniAppIconName,
@@ -20,15 +22,12 @@ import {
   type BotCard,
   type BotEntry,
   type BotFile,
-  type BotFileContent,
   type BotLanDevice,
   type BotMiniApp,
   type BotMiniAppBundle,
-  type BotMiniAppVersion,
   type BotSkillFileContent,
   type BotSkillFileView,
   type BotSkillOffer,
-  type BotSkillView,
   type BotThreadSnapshot,
   type BotWorkspaceSnapshot,
   type IslandNotice,
@@ -47,7 +46,6 @@ const OPEN_BOT_KEY = 'harness.phone.openBotId'
 
 type Stage = 'loading' | 'pairing' | 'ready' | 'removed'
 type ConnState = 'online' | 'reconnecting' | 'offline'
-type SheetTab = 'activity' | 'apps' | 'files' | 'playbooks'
 
 const stage = ref<Stage>('loading')
 const wasPaired = ref(false)
@@ -63,10 +61,6 @@ const openBotId = ref<string>(readSavedBotId())
 const thread = ref<BotThreadSnapshot | null>(null)
 const approvals = ref<PendingBotApproval[]>([])
 const streamingByBot = ref<Record<string, StreamingReply>>({})
-
-// Search & hidden bots section
-const searchQuery = ref('')
-const showHiddenBots = ref(false)
 
 // Chat state
 const timelineRef = ref<HTMLElement | null>(null)
@@ -89,20 +83,12 @@ let replyToastTimer: ReturnType<typeof setTimeout> | null = null
 
 // Bottom sheet drawer
 const sheetOpen = ref(false)
-const sheetTab = ref<SheetTab>('activity')
-const fileFilter = ref<'all' | 'image' | 'doc'>('all')
-const previewFile = ref<{ file: BotFile; isImage: boolean; content?: BotFileContent; rawUrl?: string; loading: boolean; error?: string } | null>(null)
+const sheetTab = ref<PhoneSheetTab>('activity')
+const previewFile = ref<PhonePreviewFile | null>(null)
 const highlightedPlaybookId = ref<string | null>(null)
 
 // Full-screen Mobile Mini App Viewer
 const openAppBundle = ref<BotMiniAppBundle | null>(null)
-const previewAppBundle = ref<BotMiniAppBundle | null>(null)
-const appVersionsOpen = ref(false)
-const appFrameRef = ref<HTMLIFrameElement | null>(null)
-const appReloadNonce = ref(0)
-const appPageError = ref('')
-const appFlash = ref('')
-const appLatestData = ref<unknown>({})
 
 // Lightbox & Skill Files Modal
 const lightboxSrc = ref('')
@@ -158,13 +144,6 @@ function showError(message: string) {
   }, 3600)
 }
 
-function flashApp(message: string) {
-  appFlash.value = message
-  setTimeout(() => {
-    if (appFlash.value === message) appFlash.value = ''
-  }, 2000)
-}
-
 function toggleTheme() {
   const api = (window as unknown as {
     harnessTheme?: { getPreference?: () => ThemePref; setPreference: (v: ThemePref) => void }
@@ -177,7 +156,9 @@ function toggleTheme() {
   themePref.value = next
 }
 
-const themeIconName = computed(() => (themePref.value === 'system' ? 'monitor' : themePref.value === 'dark' ? 'moon' : 'sun'))
+const themeIconName = computed<'monitor' | 'moon' | 'sun'>(() =>
+  themePref.value === 'system' ? 'monitor' : themePref.value === 'dark' ? 'moon' : 'sun',
+)
 const themeTitle = computed(() =>
   themePref.value === 'system'
     ? '外观：跟随系统（点击切到浅色）'
@@ -275,40 +256,6 @@ const currentCard = computed<BotCard | null>(() => {
   return thread.value?.card ?? botMap.value.get(openBotId.value) ?? null
 })
 
-const filteredBots = computed<BotCard[]>(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return allBots.value.filter(c => !c.bot.hidden)
-  return allBots.value.filter(c =>
-    c.bot.name.toLowerCase().includes(q)
-    || c.bot.roleSummary.toLowerCase().includes(q)
-    || c.preview.toLowerCase().includes(q),
-  )
-})
-
-const pinnedBots = computed(() =>
-  filteredBots.value.filter(c => c.bot.pinned).sort((a, b) => a.bot.ordinal - b.bot.ordinal),
-)
-
-const sectionedGroups = computed(() => {
-  const sections = [...(workspace.value?.sections ?? [])].sort((a, b) => a.ordinal - b.ordinal)
-  const nonPinned = filteredBots.value.filter(c => !c.bot.pinned)
-  const groups: { id: string; name: string; bots: BotCard[] }[] = []
-  const knownIds = new Set(sections.map(s => s.id))
-  for (const sec of sections) {
-    const list = nonPinned.filter(c => c.bot.sectionId === sec.id).sort((a, b) => a.bot.ordinal - b.bot.ordinal)
-    if (list.length) groups.push({ id: sec.id, name: sec.name, bots: list })
-  }
-  const ungrouped = nonPinned
-    .filter(c => !c.bot.sectionId || !knownIds.has(c.bot.sectionId))
-    .sort((a, b) => a.bot.ordinal - b.bot.ordinal)
-  if (ungrouped.length) groups.push({ id: '__ungrouped__', name: groups.length ? '其他成员' : '全部成员', bots: ungrouped })
-  return groups
-})
-
-const hiddenBots = computed(() =>
-  searchQuery.value.trim() ? [] : allBots.value.filter(c => c.bot.hidden),
-)
-
 const visibleEntries = computed<BotEntry[]>(() =>
   (thread.value?.entries ?? []).filter(e => !e.deleted),
 )
@@ -345,36 +292,6 @@ const appMap = computed(() => {
   const map = new Map<string, BotMiniApp>()
   for (const app of thread.value?.apps ?? []) map.set(app.id, app)
   return map
-})
-
-const filteredFiles = computed(() => {
-  const files = thread.value?.files ?? []
-  if (fileFilter.value === 'all') return files
-  return files.filter(f => {
-    const img = isFileImage(f.relativePath)
-    return fileFilter.value === 'image' ? img : !img
-  })
-})
-
-const activeAppBundle = computed(() => previewAppBundle.value ?? openAppBundle.value)
-const shownAppVersion = computed(() => activeAppBundle.value?.shownVersion ?? activeAppBundle.value?.app.version ?? 1)
-const isPreviewingOldApp = computed(() =>
-  !!previewAppBundle.value && !!openAppBundle.value && shownAppVersion.value !== openAppBundle.value.app.version,
-)
-const sortedAppVersions = computed<BotMiniAppVersion[]>(() =>
-  [...(openAppBundle.value?.versions ?? [])].sort((a, b) => b.version - a.version),
-)
-
-const pairDigits = computed(() => {
-  const code = pairInfo.value?.code || '----'
-  return code.padEnd(4, '-').slice(0, 4).split('')
-})
-
-const formattedCountdown = computed(() => {
-  const sec = Math.max(0, pairCountdownSec.value)
-  const m = Math.floor(sec / 60)
-  const s = sec % 60
-  return `${m}:${String(s).padStart(2, '0')}`
 })
 
 // ── Auth & Pairing Flow ─────────────────────────────────────────
@@ -521,10 +438,7 @@ async function refreshAll(scrollAfter = false) {
     if (openAppBundle.value) {
       const latestApp = thread.value?.apps.find(a => a.id === openAppBundle.value?.app.id)
       if (latestApp && latestApp.updatedAt !== openAppBundle.value.app.updatedAt) {
-        const refreshed = await lanApi.miniApp(latestApp.id)
-        openAppBundle.value = refreshed
-        appLatestData.value = refreshed.data
-        pushDataToAppFrame(refreshed.data)
+        openAppBundle.value = await lanApi.miniApp(latestApp.id)
       }
     }
     connectionState.value = 'online'
@@ -810,10 +724,6 @@ function isFileImage(path: string): boolean {
   return /\.(png|jpe?g|gif|webp|bmp)$/i.test(path)
 }
 
-function isFileMarkdown(path: string): boolean {
-  return /\.(md|markdown)$/i.test(path)
-}
-
 async function openLibraryFile(file: BotFile) {
   if (!openBotId.value) return
   const isImage = isFileImage(file.relativePath)
@@ -844,15 +754,10 @@ function openPlaybookFromChat(flowId: string) {
   sheetOpen.value = true
 }
 
-// ── Mobile Mini App Viewer & Bridge ─────────────────────────────
 async function openMiniApp(appId: string) {
   try {
     const bundle = await lanApi.miniApp(appId)
     openAppBundle.value = bundle
-    previewAppBundle.value = null
-    appVersionsOpen.value = false
-    appPageError.value = ''
-    appLatestData.value = bundle.data
     viewingMiniApp.value = { id: bundle.app.id, name: bundle.app.name }
     sheetOpen.value = false
   } catch (err) {
@@ -860,123 +765,16 @@ async function openMiniApp(appId: string) {
   }
 }
 
-function closeMiniApp() {
+function editMiniAppInChat(appId: string, appName: string) {
+  viewingMiniApp.value = { id: appId, name: appName }
+  composerText.value = `帮我调整一下小程序《${appName}》：`
   openAppBundle.value = null
-  previewAppBundle.value = null
-  appVersionsOpen.value = false
-  appPageError.value = ''
-}
-
-async function selectAppVersion(version: number) {
-  if (!openAppBundle.value) return
-  appVersionsOpen.value = false
-  appPageError.value = ''
-  if (version === openAppBundle.value.app.version) {
-    previewAppBundle.value = null
-    return
-  }
-  try {
-    previewAppBundle.value = await lanApi.miniAppVersion(openAppBundle.value.app.id, version)
-  } catch (err) {
-    if (!handleAuthError(err)) flashApp(err instanceof Error ? err.message : '加载版本失败')
-  }
-}
-
-async function restorePreviewAppVersion() {
-  if (!openAppBundle.value || !previewAppBundle.value) return
-  try {
-    await lanApi.restoreMiniApp(openAppBundle.value.app.id, shownAppVersion.value)
-    previewAppBundle.value = null
-    const fresh = await lanApi.miniApp(openAppBundle.value.app.id)
-    openAppBundle.value = fresh
-    appLatestData.value = fresh.data
-    flashApp('已恢复为新版本')
-    await refreshAll(false)
-  } catch (err) {
-    if (!handleAuthError(err)) flashApp(err instanceof Error ? err.message : '恢复失败')
-  }
-}
-
-function editMiniAppInChat() {
-  if (!openAppBundle.value) return
-  const app = openAppBundle.value.app
-  viewingMiniApp.value = { id: app.id, name: app.name }
-  composerText.value = `帮我调整一下小程序《${app.name}》：`
-  closeMiniApp()
-}
-
-async function askBotToFixMiniApp() {
-  if (!openAppBundle.value) return
-  const app = openAppBundle.value.app
-  const err = appPageError.value
-  appPageError.value = ''
-  const prompt = `我当前打开的小程序《${app.name}》v${shownAppVersion.value} 页面出现脚本报错：${err}。请帮我排查并修复后发布新版本。`
-  await sendMessage(prompt, { fromMiniApp: true, appId: app.id })
-  flashApp('已请求 Bot 修复')
-}
-
-function pushDataToAppFrame(data: unknown) {
-  appFrameRef.value?.contentWindow?.postMessage({ source: 'harness-host', type: 'data', data }, '*')
-}
-
-async function onWindowMessage(event: MessageEvent) {
-  if (!appFrameRef.value || event.source !== appFrameRef.value.contentWindow || !openAppBundle.value) return
-  const msg = event.data as { source?: string; id?: string; action?: string; payload?: unknown } | null
-  if (!msg || msg.source !== 'harness-mini-app') return
-
-  if (msg.action === 'error') {
-    appPageError.value = String(msg.payload || '脚本错误').slice(0, 260)
-    return
-  }
-  if (!msg.id) return
-  const reply = (result?: unknown, error?: string) => {
-    appFrameRef.value?.contentWindow?.postMessage({ source: 'harness-host', id: msg.id, result, error }, '*')
-  }
-  try {
-    if (msg.action === 'getData') {
-      reply(appLatestData.value)
-    } else if (msg.action === 'setData') {
-      await lanApi.saveMiniAppData(openAppBundle.value.app.id, msg.payload ?? {})
-      appLatestData.value = msg.payload ?? {}
-      flashApp('数据已保存')
-      reply({ ok: true })
-    } else if (msg.action === 'sendMessage') {
-      const text = typeof msg.payload === 'string' ? msg.payload.trim() : ''
-      if (!text) {
-        reply(undefined, '消息不能为空')
-        return
-      }
-      await lanApi.postMessage(openAppBundle.value.app.botId, {
-        requestId: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
-        content: text,
-        viewingMiniAppId: openAppBundle.value.app.id,
-        fromMiniApp: true,
-      })
-      flashApp('已发给 Bot')
-      reply({ ok: true })
-      void refreshAll(false)
-    } else {
-      reply(undefined, '不支持的操作')
-    }
-  } catch (err) {
-    if (handleAuthError(err)) {
-      reply(undefined, '设备连接已失效')
-    } else {
-      reply(undefined, err instanceof Error ? err.message : '执行失败')
-    }
-  }
 }
 
 function formatTime(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function onOnlineChange() {
@@ -995,7 +793,6 @@ watch(openBotId, id => {
 })
 
 onMounted(() => {
-  window.addEventListener('message', onWindowMessage)
   window.addEventListener('online', onOnlineChange)
   window.addEventListener('offline', onOnlineChange)
   countdownTimer = setInterval(() => {
@@ -1014,7 +811,6 @@ onUnmounted(() => {
   if (tickTimer) clearInterval(tickTimer)
   if (errorToastTimer) clearTimeout(errorToastTimer)
   if (replyToastTimer) clearTimeout(replyToastTimer)
-  window.removeEventListener('message', onWindowMessage)
   window.removeEventListener('online', onOnlineChange)
   window.removeEventListener('offline', onOnlineChange)
 })
@@ -1033,241 +829,31 @@ onUnmounted(() => {
       <span>{{ connectionState === 'offline' ? '网络已断开，等待恢复连接…' : '与电脑端连接波动，正在自动重连…' }}</span>
     </div>
 
-    <!-- Loading Screen -->
-    <main v-if="stage === 'loading'" class="phone-center-screen">
-      <div class="phone-pair-card">
-        <div class="phone-pair-logo">
-          <span class="loading-indicator"></span>
-        </div>
-        <h1>正在连接电脑端…</h1>
-        <p class="phone-pair-desc">正在校验设备配对状态与 Bot 团队列表</p>
-      </div>
-    </main>
-
-    <!-- Pairing Screen -->
-    <main v-else-if="stage === 'pairing'" class="phone-center-screen">
-      <div class="phone-pair-card">
-        <div class="phone-pair-logo">
-          <UiIcon name="shield" :size="24" />
-        </div>
-        <h1>配对电脑上的 Bot 团队</h1>
-        <p class="phone-pair-desc">
-          请在电脑端打开 <strong>设置 → 移动伴侣设备</strong>，输入下方 4 位配对码完成安全绑定：
-        </p>
-        <div class="phone-pair-digits" aria-label="4 位配对码">
-          <span v-for="(digit, idx) in pairDigits" :key="idx" class="phone-pair-digit">{{ digit }}</span>
-        </div>
-        <div v-if="pairInfo && pairCountdownSec > 0" class="phone-pair-meta">
-          <UiIcon name="clock" :size="13" />
-          <span>有效期剩余 {{ formattedCountdown }} · 等待电脑端确认…</span>
-        </div>
-        <p v-if="pairError" class="dialog-error" style="width: 100%; margin: 0;">{{ pairError }}</p>
-        <button type="button" class="primary phone-pair-btn" @click="startPairing">
-          {{ pairInfo && pairCountdownSec > 0 ? '刷新配对码' : '重新获取配对码' }}
-        </button>
-      </div>
-    </main>
-
-    <!-- Removed / Revoked Screen -->
-    <main v-else-if="stage === 'removed'" class="phone-center-screen">
-      <div class="phone-pair-card">
-        <div class="phone-pair-logo" style="background: var(--danger-bg); color: var(--danger);">
-          <UiIcon name="warning" :size="24" />
-        </div>
-        <h1>设备连接已断开</h1>
-        <p class="phone-pair-desc">
-          当前设备令牌已失效或已在电脑端被移除。如需继续在手机上使用 Bot 团队，请重新配对。
-        </p>
-        <button type="button" class="primary phone-pair-btn" @click="startPairing">重新配对</button>
-      </div>
-    </main>
+    <!-- Loading / Pairing / Removed Screens -->
+    <PhonePairingView
+      v-if="stage !== 'ready'"
+      :stage="stage"
+      :pair-info="pairInfo"
+      :pair-countdown-sec="pairCountdownSec"
+      :pair-error="pairError"
+      @start-pairing="startPairing"
+    />
 
     <!-- Ready: Mobile Bot List -->
-    <template v-else-if="!openBotId">
-      <header class="phone-header">
-        <div class="phone-header-title">
-          <div class="phone-header-copy">
-            <h1>Bot 团队</h1>
-            <small>{{ allBots.length }} 位成员 · 仅查看对话与任务</small>
-          </div>
-        </div>
-        <span v-if="device" class="phone-device-pill" :title="device.name">{{ device.name }}</span>
-        <button type="button" class="phone-icon-btn" :title="themeTitle" @click="toggleTheme">
-          <UiIcon :name="themeIconName" :size="16" />
-        </button>
-      </header>
-
-      <main class="phone-list-scroll">
-        <!-- Pending Remote Approvals -->
-        <section v-if="allowRemoteApproval && approvals.length" class="phone-approvals-box">
-          <div class="phone-approvals-head">
-            <UiIcon name="shield" :size="15" />
-            <span>待确认命令（{{ approvals.length }}）</span>
-          </div>
-          <div v-for="item in approvals" :key="item.commandId" class="phone-approval-item">
-            <div class="phone-card-row">
-              <strong>{{ item.taskTitle || '后台任务命令' }}</strong>
-              <small style="color: var(--muted)">{{ botMap.get(item.botId)?.bot.name || 'Bot' }}</small>
-            </div>
-            <pre class="phone-approval-cmd">{{ item.commandText }}</pre>
-            <small v-if="item.purpose" style="color: var(--muted)">{{ item.purpose }}</small>
-            <div class="phone-approval-actions">
-              <button type="button" class="primary" @click="handleApproval(item.commandId, true)">批准执行</button>
-              <button type="button" @click="handleApproval(item.commandId, false)">拒绝</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Search -->
-        <div class="phone-search-box">
-          <UiIcon name="search" :size="15" />
-          <input v-model="searchQuery" type="search" placeholder="搜索 Bot 名称或职责…" />
-          <button v-if="searchQuery" type="button" class="icon-button" @click="searchQuery = ''">
-            <UiIcon name="close" :size="13" />
-          </button>
-        </div>
-
-        <!-- Pinned Bots -->
-        <section v-if="pinnedBots.length">
-          <div class="phone-section-label"><span>置顶</span><span>{{ pinnedBots.length }}</span></div>
-          <div class="phone-bot-group">
-            <button
-              v-for="card in pinnedBots"
-              :key="card.bot.id"
-              type="button"
-              class="phone-bot-row"
-              @click="openBot(card.bot.id)"
-            >
-              <BotLookAvatar
-                :shape="card.bot.shape"
-                :color="card.bot.color"
-                :avatar-url="normalizeLanAvatarUrl(card.avatarUrl)"
-                :outfit-json="card.bot.outfitJson"
-                :size="44"
-                :status="card.status"
-                :progress="card.experience.progress"
-                show-ring
-              />
-              <div class="phone-bot-info">
-                <div class="phone-bot-top">
-                  <strong>{{ card.bot.name }}</strong>
-                  <span class="phone-lvl-chip">Lv.{{ card.experience.level }}</span>
-                </div>
-                <span
-                  class="phone-bot-preview"
-                  :class="{ 'is-live': card.status === 'WORKING' || card.status === 'REPLYING' }"
-                >
-                  {{ card.activeTasks?.[0]?.statusText || card.preview || card.bot.roleSummary || '随时待命' }}
-                </span>
-              </div>
-              <div class="phone-bot-right">
-                <span v-if="card.unreadCount > 0" class="phone-unread-badge">
-                  {{ card.unreadCount > 99 ? '99+' : card.unreadCount }}
-                </span>
-                <span
-                  v-else-if="card.status !== 'IDLE'"
-                  class="phone-status-pill"
-                  :class="{ 'is-working': card.status === 'WORKING' || card.status === 'REPLYING', 'is-failed': card.status === 'FAILED' }"
-                >
-                  {{ botStatusLabel(card.status) }}
-                </span>
-                <UiIcon name="chevron" :size="15" style="color: var(--faint)" />
-              </div>
-            </button>
-          </div>
-        </section>
-
-        <!-- Sectioned & Ungrouped Bots -->
-        <section v-for="group in sectionedGroups" :key="group.id">
-          <div class="phone-section-label"><span>{{ group.name }}</span><span>{{ group.bots.length }}</span></div>
-          <div class="phone-bot-group">
-            <button
-              v-for="card in group.bots"
-              :key="card.bot.id"
-              type="button"
-              class="phone-bot-row"
-              @click="openBot(card.bot.id)"
-            >
-              <BotLookAvatar
-                :shape="card.bot.shape"
-                :color="card.bot.color"
-                :avatar-url="normalizeLanAvatarUrl(card.avatarUrl)"
-                :outfit-json="card.bot.outfitJson"
-                :size="44"
-                :status="card.status"
-                :progress="card.experience.progress"
-                show-ring
-              />
-              <div class="phone-bot-info">
-                <div class="phone-bot-top">
-                  <strong>{{ card.bot.name }}</strong>
-                  <span class="phone-lvl-chip">Lv.{{ card.experience.level }}</span>
-                </div>
-                <span
-                  class="phone-bot-preview"
-                  :class="{ 'is-live': card.status === 'WORKING' || card.status === 'REPLYING' }"
-                >
-                  {{ card.activeTasks?.[0]?.statusText || card.preview || card.bot.roleSummary || '随时待命' }}
-                </span>
-              </div>
-              <div class="phone-bot-right">
-                <span v-if="card.unreadCount > 0" class="phone-unread-badge">
-                  {{ card.unreadCount > 99 ? '99+' : card.unreadCount }}
-                </span>
-                <span
-                  v-else-if="card.status !== 'IDLE'"
-                  class="phone-status-pill"
-                  :class="{ 'is-working': card.status === 'WORKING' || card.status === 'REPLYING', 'is-failed': card.status === 'FAILED' }"
-                >
-                  {{ botStatusLabel(card.status) }}
-                </span>
-                <UiIcon name="chevron" :size="15" style="color: var(--faint)" />
-              </div>
-            </button>
-          </div>
-        </section>
-
-        <!-- Hidden Bots Collapsible -->
-        <section v-if="hiddenBots.length">
-          <button
-            type="button"
-            class="phone-section-label"
-            style="width: 100%; border: 0; background: transparent; padding: 6px 4px;"
-            @click="showHiddenBots = !showHiddenBots"
-          >
-            <span>已隐藏（{{ hiddenBots.length }}）</span>
-            <UiIcon :name="showHiddenBots ? 'down' : 'chevron'" :size="14" />
-          </button>
-          <div v-if="showHiddenBots" class="phone-bot-group">
-            <button
-              v-for="card in hiddenBots"
-              :key="card.bot.id"
-              type="button"
-              class="phone-bot-row"
-              style="opacity: 0.85;"
-              @click="openBot(card.bot.id)"
-            >
-              <BotLookAvatar
-                :shape="card.bot.shape"
-                :color="card.bot.color"
-                :avatar-url="normalizeLanAvatarUrl(card.avatarUrl)"
-                :outfit-json="card.bot.outfitJson"
-                :size="40"
-                :status="card.status"
-              />
-              <div class="phone-bot-info">
-                <div class="phone-bot-top">
-                  <strong>{{ card.bot.name }}</strong>
-                  <span class="phone-lvl-chip">Lv.{{ card.experience.level }}</span>
-                </div>
-                <span class="phone-bot-preview">{{ card.preview || card.bot.roleSummary || '已隐藏' }}</span>
-              </div>
-              <UiIcon name="chevron" :size="15" style="color: var(--faint)" />
-            </button>
-          </div>
-        </section>
-      </main>
-    </template>
+    <PhoneBotList
+      v-else-if="!openBotId"
+      :bots="allBots"
+      :sections="workspace?.sections ?? []"
+      :bot-map="botMap"
+      :device="device"
+      :allow-remote-approval="allowRemoteApproval"
+      :approvals="approvals"
+      :theme-icon-name="themeIconName"
+      :theme-title="themeTitle"
+      @toggle-theme="toggleTheme"
+      @open-bot="openBot"
+      @approval="handleApproval"
+    />
 
     <!-- Ready: Mobile Chat View -->
     <template v-else>
@@ -1607,218 +1193,23 @@ onUnmounted(() => {
     </template>
 
     <!-- Bot Detail Bottom Sheet -->
-    <div v-if="sheetOpen && thread" class="phone-sheet-scrim" @click.self="sheetOpen = false">
-      <section class="phone-sheet" role="dialog" :aria-label="`${thread.card.bot.name} 面板`">
-        <div class="phone-sheet-handle"></div>
-        <header class="phone-sheet-head">
-          <div class="phone-header-title">
-            <BotLookAvatar
-              :shape="thread.card.bot.shape"
-              :color="thread.card.bot.color"
-              :avatar-url="normalizeLanAvatarUrl(thread.card.avatarUrl)"
-              :outfit-json="thread.card.bot.outfitJson"
-              :size="34"
-              :progress="thread.card.experience.progress"
-              show-ring
-            />
-            <div class="phone-header-copy">
-              <strong>{{ thread.card.bot.name }}</strong>
-              <small>Lv.{{ thread.card.experience.level }} · {{ thread.card.bot.roleSummary || '成员详情' }}</small>
-            </div>
-          </div>
-          <button type="button" class="phone-icon-btn" aria-label="关闭面板" @click="sheetOpen = false">
-            <UiIcon name="close" :size="16" />
-          </button>
-        </header>
-
-        <nav class="phone-sheet-tabs">
-          <button type="button" :class="{ 'is-active': sheetTab === 'activity' }" @click="sheetTab = 'activity'">
-            动态与例行（{{ thread.tasks.length + thread.routines.length }}）
-          </button>
-          <button type="button" :class="{ 'is-active': sheetTab === 'apps' }" @click="sheetTab = 'apps'">
-            小程序（{{ thread.apps.length }}）
-          </button>
-          <button type="button" :class="{ 'is-active': sheetTab === 'files' }" @click="sheetTab = 'files'; previewFile = null">
-            资料库（{{ thread.files.length }}）
-          </button>
-          <button type="button" :class="{ 'is-active': sheetTab === 'playbooks' }" @click="sheetTab = 'playbooks'">
-            能力与记忆（{{ thread.playbooks.length + (thread.skills?.length || 0) }}）
-          </button>
-        </nav>
-
-        <div class="phone-sheet-body">
-          <!-- Tab 1: Activity & Routines -->
-          <template v-if="sheetTab === 'activity'">
-            <div class="phone-section-label"><span>例行任务</span><span>{{ thread.routines.length }}</span></div>
-            <div v-if="!thread.routines.length" class="phone-card" style="color: var(--muted)">暂无例行任务</div>
-            <div v-for="rt in thread.routines" :key="rt.id" class="phone-card">
-              <div class="phone-card-row">
-                <strong>{{ rt.name }}</strong>
-                <div style="display: flex; gap: 6px;">
-                  <button type="button" style="min-height: 28px; padding: 2px 9px; font-size: 12px;" @click="runRoutine(rt.id)">
-                    运行
-                  </button>
-                  <button
-                    type="button"
-                    style="min-height: 28px; padding: 2px 9px; font-size: 12px;"
-                    @click="toggleRoutine(rt.id, !rt.enabled)"
-                  >
-                    {{ rt.enabled ? '暂停' : '启用' }}
-                  </button>
-                </div>
-              </div>
-              <small style="color: var(--muted)">{{ formatRoutineSchedule(rt) }} · {{ rt.enabled ? '已开启' : '已暂停' }}</small>
-            </div>
-
-            <div class="phone-section-label" style="margin-top: 6px;"><span>最近后台任务</span><span>{{ thread.tasks.length }}</span></div>
-            <div v-if="!thread.tasks.length" class="phone-card" style="color: var(--muted)">暂无后台任务记录</div>
-            <div v-for="tk in thread.tasks.slice(0, 10)" :key="tk.id" class="phone-card">
-              <div class="phone-card-row">
-                <strong>{{ tk.title }}</strong>
-                <button
-                  v-if="tk.status === 'RUNNING' || tk.status === 'QUEUED'"
-                  type="button"
-                  style="min-height: 28px; padding: 2px 9px; font-size: 12px; color: var(--danger);"
-                  @click="cancelTask(tk.id)"
-                >
-                  停止
-                </button>
-                <span v-else class="phone-status-pill" :class="{ 'is-failed': tk.status === 'FAILED' }">{{ tk.status }}</span>
-              </div>
-              <small v-if="tk.statusText || tk.summary || tk.errorDetail" style="color: var(--muted)">
-                {{ tk.statusText || tk.summary || tk.errorDetail }}
-              </small>
-            </div>
-          </template>
-
-          <!-- Tab 2: Mini Apps -->
-          <template v-else-if="sheetTab === 'apps'">
-            <div v-if="!thread.apps.length" class="phone-card" style="color: var(--muted)">
-              该 Bot 还没有生成小程序，可以在聊天里让它制作互动小工具或看板。
-            </div>
-            <button
-              v-for="app in thread.apps"
-              :key="app.id"
-              type="button"
-              class="phone-miniapp-card"
-              style="width: 100%;"
-              @click="openMiniApp(app.id)"
-            >
-              <span class="phone-miniapp-badge" :style="{ background: app.color || '#2d5d9c' }">
-                <UiIcon :name="miniAppIconName(app.icon)" :size="18" />
-              </span>
-              <div class="phone-miniapp-meta">
-                <strong>{{ app.name }}</strong>
-                <small>v{{ app.version }} · {{ app.description || '交互式小程序' }}</small>
-              </div>
-              <span class="phone-ref-chip">打开</span>
-            </button>
-          </template>
-
-          <!-- Tab 3: Library Files -->
-          <template v-else-if="sheetTab === 'files'">
-            <template v-if="previewFile">
-              <div class="phone-card-row">
-                <button type="button" style="min-height: 30px; padding: 3px 10px; font-size: 12px;" @click="previewFile = null">
-                  ← 返回文件列表
-                </button>
-                <small style="color: var(--muted); overflow: hidden; text-overflow: ellipsis;">{{ previewFile.file.relativePath }}</small>
-              </div>
-              <div v-if="previewFile.loading" class="phone-card">加载文件内容中…</div>
-              <div v-else-if="previewFile.error" class="dialog-error">{{ previewFile.error }}</div>
-              <div v-else-if="previewFile.isImage && previewFile.rawUrl" class="phone-file-preview" style="text-align: center;">
-                <img
-                  :src="previewFile.rawUrl"
-                  :alt="previewFile.file.relativePath"
-                  style="max-width: 100%; border-radius: 10px; cursor: pointer;"
-                  @click="lightboxSrc = previewFile.rawUrl!; lightboxAlt = previewFile.file.relativePath"
-                />
-              </div>
-              <div v-else-if="previewFile.content" class="phone-file-preview">
-                <MarkdownContent
-                  v-if="isFileMarkdown(previewFile.file.relativePath)"
-                  :content="previewFile.content.content"
-                />
-                <pre v-else>{{ previewFile.content.content }}</pre>
-              </div>
-            </template>
-            <template v-else>
-              <div style="display: flex; gap: 6px;">
-                <button type="button" class="phone-ref-chip" :style="{ opacity: fileFilter === 'all' ? 1 : 0.6 }" @click="fileFilter = 'all'">全部</button>
-                <button type="button" class="phone-ref-chip" :style="{ opacity: fileFilter === 'image' ? 1 : 0.6 }" @click="fileFilter = 'image'">图片</button>
-                <button type="button" class="phone-ref-chip" :style="{ opacity: fileFilter === 'doc' ? 1 : 0.6 }" @click="fileFilter = 'doc'">文档</button>
-              </div>
-              <div v-if="!filteredFiles.length" class="phone-card" style="color: var(--muted)">暂无资料库文件</div>
-              <button
-                v-for="file in filteredFiles"
-                :key="file.id"
-                type="button"
-                class="phone-card"
-                style="text-align: left;"
-                @click="openLibraryFile(file)"
-              >
-                <div class="phone-card-row">
-                  <span style="display: inline-flex; align-items: center; gap: 7px; min-width: 0;">
-                    <UiIcon :name="isFileImage(file.relativePath) ? 'image' : 'file'" :size="15" />
-                    <strong style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ file.relativePath }}</strong>
-                  </span>
-                  <small style="color: var(--muted); flex-shrink: 0;">{{ formatSize(file.sizeBytes) }}</small>
-                </div>
-              </button>
-            </template>
-          </template>
-
-          <!-- Tab 4: Skills, Playbooks & Facts -->
-          <template v-else>
-            <div class="phone-section-label"><span>已装技能包（只读）</span><span>{{ thread.skills?.length || 0 }}</span></div>
-            <div v-if="!thread.skills?.length" class="phone-card" style="color: var(--muted)">
-              暂无已装技能包（可在电脑端安装 SKILL.md 技能包）
-            </div>
-            <button
-              v-for="sk in (thread.skills || [] as BotSkillView[])"
-              :key="sk.id"
-              type="button"
-              class="phone-card"
-              style="text-align: left;"
-              @click="openInstalledSkillFiles(sk.botId, sk.name)"
-            >
-              <div class="phone-card-row">
-                <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
-                  <UiIcon name="skill" :size="14" />
-                  <strong>{{ sk.name }}</strong>
-                  <span v-if="sk.version" class="phone-lvl-chip">v{{ sk.version }}</span>
-                </span>
-                <small style="color: var(--muted)">{{ sk.fileCount }} 文件</small>
-              </div>
-              <small style="color: var(--muted)">{{ sk.description }}</small>
-            </button>
-
-            <div class="phone-section-label" style="margin-top: 8px;"><span>做法清单（Playbooks）</span><span>{{ thread.playbooks.length }}</span></div>
-            <div v-if="!thread.playbooks.length" class="phone-card" style="color: var(--muted)">暂无做法清单</div>
-            <div
-              v-for="pb in thread.playbooks"
-              :key="pb.id"
-              class="phone-card"
-              :style="highlightedPlaybookId === pb.id ? { borderColor: 'var(--accent)' } : undefined"
-            >
-              <strong>{{ pb.name }}</strong>
-              <small v-if="pb.whenToUse" style="color: var(--muted)">适用：{{ pb.whenToUse }}</small>
-              <div v-if="pb.steps" style="white-space: pre-wrap; font-size: 12.5px;">{{ pb.steps }}</div>
-            </div>
-
-            <div class="phone-section-label" style="margin-top: 8px;"><span>已记住的偏好与事实</span><span>{{ thread.userFacts.length + thread.botFacts.length }}</span></div>
-            <div v-if="!thread.userFacts.length && !thread.botFacts.length" class="phone-card" style="color: var(--muted)">暂无记忆条目</div>
-            <div v-for="fact in [...thread.userFacts, ...thread.botFacts]" :key="fact.id" class="phone-card">
-              <div class="phone-card-row">
-                <span class="phone-lvl-chip">{{ fact.scope === 'USER' ? '关于你' : '团队/职责' }}</span>
-                <small style="color: var(--faint)">{{ formatTime(fact.updatedAt) }}</small>
-              </div>
-              <span>{{ fact.content }}</span>
-            </div>
-          </template>
-        </div>
-      </section>
-    </div>
+    <PhoneDetailSheet
+      v-if="sheetOpen && thread"
+      :thread="thread"
+      :tab="sheetTab"
+      :preview-file="previewFile"
+      :highlighted-playbook-id="highlightedPlaybookId"
+      @close="sheetOpen = false"
+      @update:tab="sheetTab = $event"
+      @clear-preview="previewFile = null"
+      @run-routine="runRoutine"
+      @toggle-routine="toggleRoutine"
+      @cancel-task="cancelTask"
+      @open-mini-app="openMiniApp"
+      @open-library-file="openLibraryFile"
+      @open-skill-files="openInstalledSkillFiles"
+      @open-lightbox="(src, alt) => { lightboxSrc = src; lightboxAlt = alt }"
+    />
 
     <BotSkillFilesModal
       v-if="skillFilesModal"
@@ -1830,97 +1221,16 @@ onUnmounted(() => {
     />
 
     <!-- Full-Screen Mobile Mini App Viewer -->
-    <div v-if="openAppBundle && activeAppBundle" class="phone-app-modal" role="dialog" :aria-label="openAppBundle.app.name">
-      <header class="phone-header">
-        <button type="button" class="phone-icon-btn" aria-label="关闭小程序" @click="closeMiniApp">
-          <UiIcon name="close" :size="17" />
-        </button>
-        <div class="phone-header-title">
-          <div class="phone-header-copy">
-            <strong>{{ openAppBundle.app.name }}</strong>
-            <small>
-              v{{ shownAppVersion }}
-              <template v-if="appFlash"> · {{ appFlash }}</template>
-              <template v-else-if="isPreviewingOldApp"> · 正在预览历史版本</template>
-            </small>
-          </div>
-        </div>
-        <button type="button" class="phone-icon-btn" title="在聊天中让 Bot 改版" @click="editMiniAppInChat">
-          <UiIcon name="chat" :size="16" />
-        </button>
-        <button type="button" class="phone-icon-btn" title="版本历史" @click="appVersionsOpen = !appVersionsOpen">
-          <UiIcon name="clock" :size="16" />
-        </button>
-        <button type="button" class="phone-icon-btn" title="重新加载" @click="appReloadNonce += 1; appPageError = ''">
-          <UiIcon name="refresh" :size="16" />
-        </button>
-        <a
-          class="phone-icon-btn"
-          :href="lanApi.miniAppExportUrl(openAppBundle.app.id, shownAppVersion)"
-          :download="`${openAppBundle.app.name}-v${shownAppVersion}.html`"
-          title="导出离线 HTML"
-        >
-          <UiIcon name="download" :size="16" />
-        </a>
-      </header>
-
-      <div v-if="isPreviewingOldApp" class="miniapp-preview-bar">
-        <span>历史版本 v{{ shownAppVersion }}</span>
-        <div class="miniapp-preview-actions">
-          <button type="button" class="is-primary" @click="restorePreviewAppVersion">恢复此版</button>
-          <button type="button" @click="previewAppBundle = null">返回最新</button>
-        </div>
-      </div>
-
-      <div class="phone-app-stage">
-        <iframe
-          :key="`${openAppBundle.app.id}-${shownAppVersion}-${appReloadNonce}`"
-          ref="appFrameRef"
-          class="phone-app-frame"
-          sandbox="allow-scripts"
-          referrerpolicy="no-referrer"
-          :title="openAppBundle.app.name"
-          :srcdoc="activeAppBundle.html"
-          @load="pushDataToAppFrame(appLatestData)"
-        ></iframe>
-
-        <div v-if="appPageError" class="miniapp-error-banner" role="alert">
-          <span class="miniapp-error-text">{{ appPageError }}</span>
-          <button type="button" class="miniapp-error-fix" @click="askBotToFixMiniApp">让 Bot 修复</button>
-          <button type="button" class="miniapp-error-close" aria-label="忽略" @click="appPageError = ''">
-            <UiIcon name="close" :size="12" />
-          </button>
-        </div>
-
-        <div v-if="appVersionsOpen" class="miniapp-sheet-scrim" @click.self="appVersionsOpen = false">
-          <div class="miniapp-sheet">
-            <header class="miniapp-sheet-head">
-              <strong>历史版本（共 {{ Math.max(1, sortedAppVersions.length) }} 版）</strong>
-              <button type="button" class="icon-button" @click="appVersionsOpen = false">
-                <UiIcon name="close" :size="13" />
-              </button>
-            </header>
-            <div class="miniapp-versions-list">
-              <button
-                v-for="ver in sortedAppVersions"
-                :key="ver.version"
-                type="button"
-                class="miniapp-version-row"
-                :class="{ 'is-current': ver.version === shownAppVersion }"
-                @click="selectAppVersion(ver.version)"
-              >
-                <span class="miniapp-ver">v{{ ver.version }}</span>
-                <div class="miniapp-version-meta">
-                  <strong>{{ ver.changeSummary || `版本 v${ver.version}` }}</strong>
-                  <small>{{ formatTime(ver.createdAt) }}</small>
-                </div>
-                <span v-if="ver.version === openAppBundle.app.version" class="miniapp-latest-tag">最新</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <PhoneMiniAppModal
+      v-if="openAppBundle"
+      :bundle="openAppBundle"
+      @close="openAppBundle = null"
+      @edit-in-chat="editMiniAppInChat"
+      @send-from-app="(prompt, appId) => sendMessage(prompt, { fromMiniApp: true, appId })"
+      @bundle-updated="openAppBundle = $event"
+      @refresh="refreshAll(false)"
+      @unauthorized="enterRemovedState"
+    />
 
     <!-- Image Lightbox -->
     <div v-if="lightboxSrc" class="phone-lightbox" @click.self="lightboxSrc = ''">
