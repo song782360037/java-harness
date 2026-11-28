@@ -47,6 +47,8 @@ public final class JdbcMemoryStore {
         }
     }
 
+    private static final String ORDINARY_SESSION =
+            "s.group_id IS NULL AND s.flow_id IS NULL AND s.bot_id IS NULL AND s.bot_task_id IS NULL";
     private static final String SOURCE_QUERY =
             "SELECT r.id,r.memory_workspace_id,COALESCE(s.workspace_id,'') AS current_id,"
                     + "r.workspace AS run_workspace,s.workspace AS live_workspace,"
@@ -315,10 +317,9 @@ public final class JdbcMemoryStore {
     private int enqueue(String runId) {
         return tx.execute(transaction -> {
             var sources = jdbc.query(
-                    // Group chat, flow item, and bot hidden sessions are not mined for memories.
-                    SOURCE_QUERY + "WHERE r.status='COMPLETED' AND s.group_id IS NULL AND s.flow_id IS NULL "
-                            + "AND s.bot_id IS NULL AND s.bot_task_id IS NULL "
-                            + "AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND (?='' OR r.id=?) AND NOT EXISTS "
+                    // Flow item, Bot hidden sessions, and legacy hidden group sessions are not mined for memories.
+                    SOURCE_QUERY + "WHERE r.status='COMPLETED' AND " + ORDINARY_SESSION
+                            + " AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND (?='' OR r.id=?) AND NOT EXISTS "
                             + "(SELECT 1 FROM harness_memory_job j WHERE j.run_id=r.id) ORDER BY r.created_at,r.id LIMIT 100",
                     SOURCE,
                     runId,
@@ -335,27 +336,39 @@ public final class JdbcMemoryStore {
         });
     }
 
-    /** 当前绑定必须仍与任务原始身份一致，防止同目录工作区相互归属。 */
+    /** 当前绑定必须仍与任务原始身份一致，且排除 Bot 隐藏会话，防止误归属或重复注入。 */
     public synchronized String scope(String runId) {
-        var rows = jdbc.query(SOURCE_QUERY + "WHERE r.id=?", SOURCE, runId);
+        var rows = jdbc.query(
+                SOURCE_QUERY + "WHERE r.id=? AND s.bot_id IS NULL AND s.bot_task_id IS NULL", SOURCE, runId);
         if (rows.isEmpty()) throw new HarnessException("NOT_FOUND", "记忆来源不存在");
         Source source = rows.getFirst();
         if (!source.matches()) throw new HarnessException("CONFLICT", "任务工作区已变更或历史归属有歧义");
         return source.workspaceId();
     }
 
-    /** 服务重启后恢复尚未提交结果的任务。 */
+    /** 服务重启后清理历史误入队的隐藏会话任务，并恢复尚未提交结果的普通任务。 */
     public synchronized void recoverJobs() {
-        jdbc.update(
-                "UPDATE harness_memory_job SET status='PENDING',attempts=GREATEST(0,attempts-1),next_attempt_at=? WHERE status='RUNNING'",
-                OffsetDateTime.now());
+        tx.executeWithoutResult(status -> {
+            jdbc.update("""
+                    DELETE FROM harness_memory_job
+                    WHERE run_id IN (
+                        SELECT r.id FROM harness_run r JOIN harness_session s ON s.id=r.session_id
+                        WHERE NOT (s.group_id IS NULL AND s.flow_id IS NULL AND s.bot_id IS NULL AND s.bot_task_id IS NULL)
+                    )
+                    """);
+            jdbc.update(
+                    "UPDATE harness_memory_job SET status='PENDING',attempts=GREATEST(0,attempts-1),next_attempt_at=? WHERE status='RUNNING'",
+                    OffsetDateTime.now());
+        });
     }
 
     /** 每次只领取一个到期任务，由单个后台工作线程串行执行。 */
     public synchronized Job claimJob() {
         var rows = jdbc.query(
                 "SELECT j.* FROM harness_memory_job j JOIN harness_run r ON r.id=j.run_id "
-                        + "WHERE j.status='PENDING' AND j.next_attempt_at<=CURRENT_TIMESTAMP ORDER BY r.created_at DESC,j.run_id LIMIT 1",
+                        + "JOIN harness_session s ON s.id=r.session_id "
+                        + "WHERE j.status='PENDING' AND j.next_attempt_at<=CURRENT_TIMESTAMP AND " + ORDINARY_SESSION
+                        + " ORDER BY r.created_at DESC,j.run_id LIMIT 1",
                 (rs, row) -> new Job(
                         rs.getString("run_id"),
                         rs.getString("workspace_id"),
@@ -411,13 +424,17 @@ public final class JdbcMemoryStore {
     /** 进度包含尚未分批入队的历史，全部来自真实数据库状态。 */
     public synchronized Progress progress() {
         var counts = new java.util.HashMap<String, Integer>();
-        jdbc.query("SELECT status,COUNT(*) AS n FROM harness_memory_job GROUP BY status", rs -> {
-            counts.put(rs.getString("status"), rs.getInt("n"));
-        });
+        jdbc.query(
+                "SELECT j.status,COUNT(*) AS n FROM harness_memory_job j "
+                        + "JOIN harness_run r ON r.id=j.run_id JOIN harness_session s ON s.id=r.session_id "
+                        + "WHERE " + ORDINARY_SESSION + " GROUP BY j.status",
+                rs -> {
+                    counts.put(rs.getString("status"), rs.getInt("n"));
+                });
         int total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM harness_run r JOIN harness_session s ON s.id=r.session_id WHERE r.status='COMPLETED' "
-                        + "AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND s.group_id IS NULL "
-                        + "AND s.flow_id IS NULL AND s.bot_id IS NULL AND s.bot_task_id IS NULL",
+                        + "AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND "
+                        + ORDINARY_SESSION,
                 Integer.class);
         int running = counts.getOrDefault("RUNNING", 0), completed = counts.getOrDefault("COMPLETED", 0);
         int failed = counts.getOrDefault("FAILED", 0), skipped = counts.getOrDefault("SKIPPED", 0);

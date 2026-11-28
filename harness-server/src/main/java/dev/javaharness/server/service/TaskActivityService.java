@@ -17,7 +17,6 @@ public class TaskActivityService {
     public record Task(
             String id,
             String sessionId,
-            String groupId,
             String flowId,
             String flowItemId,
             String botId,
@@ -30,7 +29,6 @@ public class TaskActivityService {
         public Task(
                 String id,
                 String sessionId,
-                String groupId,
                 String flowId,
                 String flowItemId,
                 String title,
@@ -42,7 +40,6 @@ public class TaskActivityService {
             this(
                     id,
                     sessionId,
-                    groupId,
                     flowId,
                     flowItemId,
                     "",
@@ -121,7 +118,6 @@ public class TaskActivityService {
                             rs.getString("session_id"),
                             "",
                             "",
-                            "",
                             automation == null ? rs.getString("title") : automation,
                             automation == null ? "SESSION" : "AUTOMATION",
                             rs.getString("status"),
@@ -150,7 +146,6 @@ public class TaskActivityService {
                     return new Task(
                             id,
                             rs.getString("session_id"),
-                            "",
                             rs.getString("flow_id"),
                             id,
                             title,
@@ -173,7 +168,6 @@ public class TaskActivityService {
                 (rs, n) -> new Task(
                         rs.getString("id"),
                         rs.getString("session_id"),
-                        "",
                         "",
                         "",
                         rs.getString("bot_id"),
@@ -205,7 +199,6 @@ public class TaskActivityService {
         return new Task(
                 task.id(),
                 task.sessionId(),
-                task.groupId(),
                 task.flowId(),
                 task.flowItemId(),
                 task.botId(),

@@ -914,7 +914,7 @@ async function openFlowTask(flowId: string, itemId?: string) {
     await flowPage.value.openTask(task.flowId, task.itemId)
   }
 }
-/** 通知在提交过程中到达时暂存跳转，避免中断提交或丢失群聊草稿。 */
+/** 通知在提交过程中到达时暂存跳转，避免中断提交或丢失当前草稿。 */
 async function openTask(task: TaskActivity) {
   queuedTask.value = task
   if (taskNavigationBlocked.value) return

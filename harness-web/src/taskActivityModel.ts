@@ -1,5 +1,5 @@
 export interface TaskActivity {
-  id: string; sessionId: string; groupId?: string; flowId?: string; flowItemId?: string; botId?: string; title: string; source: 'SESSION' | 'AUTOMATION' | 'FLOW' | 'BOT_TASK'
+  id: string; sessionId: string; flowId?: string; flowItemId?: string; botId?: string; title: string; source: 'SESSION' | 'AUTOMATION' | 'FLOW' | 'BOT_TASK'
   status: string; attentionKey: string; createdAt: string; updatedAt: string
 }
 export interface TaskActivitySnapshot {

@@ -291,7 +291,7 @@ public final class DefaultAgentEngine implements AgentEngine {
             String shared = extension.context(counter, Math.max(0, historyBudget - counter.count(run.prompt()) - 256));
             if (shared != null) historyBudget -= counter.count(shared);
             if (shared != null && historyBudget < counter.count(run.prompt()) + 256)
-                throw new ModelException("模型上下文窗口不足以容纳群聊上下文和本次任务，请提高上下文窗口或减少成员职责描述");
+                throw new ModelException("模型上下文窗口不足以容纳附加上下文和本次任务，请提高上下文窗口或精简附加上下文");
             var context = new ConversationContext(counter, historyBudget);
             ConversationContext.History history;
             SessionStore.CompactedHistory stored;

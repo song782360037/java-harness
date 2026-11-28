@@ -22,7 +22,7 @@ export const attachmentsOnlyPrompt = (names: string[]) => `见附件：${names.j
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 export const isImage = (mediaType: string) => IMAGE_TYPES.includes(mediaType)
 
-// 光标处正在输入的 @ 引用，规则与群聊 @ 成员一致；有选区时不弹出候选。
+// 光标处正在输入的 @ 引用，有选区时不弹出候选。
 export function fileMentionQuery(text: string, start: number, end: number): { start: number; query: string } | null {
   if (start !== end) return null
   const match = /(^|[\s(（，,。：:])@([^\s@]*)$/.exec(text.slice(0, start))

@@ -71,17 +71,16 @@ final class JdbcRunRecordStore {
                 """, runMapper, current.sessionId(), current.id());
     }
 
-    /** 首个请求的用户消息须为原始提问，或群聊/Bot 上下文/召回记忆/附带内容块加原始提问。 */
+    /** 首个请求的用户消息须为原始提问，或 Bot 上下文/召回记忆/附带内容块加原始提问。 */
     private static boolean prompted(String content, String prompt) {
         return content.equals(prompt)
                 || (content.startsWith("<retrieved_memory>")
-                                || content.startsWith("<group_chat>")
                                 || content.startsWith("<bot_chat>")
                                 || content.startsWith(RunInput.TAG))
                         && content.endsWith(prompt);
     }
 
-    /** 会话记录中的用户消息须为原始提问，或附带内容块加原始提问；召回记忆和群聊上下文不进入会话记录。 */
+    /** 会话记录中的用户消息须为原始提问，或附带内容块加原始提问；召回记忆与附加系统上下文不进入会话记录。 */
     private static boolean attached(String content, String prompt) {
         return content.equals(prompt) || content.startsWith(RunInput.TAG) && content.endsWith(prompt);
     }

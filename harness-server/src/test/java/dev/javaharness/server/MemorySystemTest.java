@@ -620,4 +620,46 @@ class MemorySystemTest {
         assertThat(memories.claimJob()).isNull();
         assertThat(service.state().progress().skipped()).isEqualTo(1);
     }
+
+    @Test
+    void botHiddenSessionsAreExcludedFromMemoryEnqueueClaimRecallAndRecovery() {
+        Session botChatSession = sessions.createSessionInWorkspace("Bot 聊天隐藏会话", workspaceId);
+        jdbc.update("UPDATE harness_session SET bot_id=? WHERE id=?", "bot-1", botChatSession.id());
+        Run botChatRun = historical(botChatSession, "Bot 内部闲聊记录");
+
+        Session botTaskSession = sessions.createSessionInWorkspace("Bot 任务隐藏会话", workspaceId);
+        jdbc.update("UPDATE harness_session SET bot_task_id=? WHERE id=?", "task-1", botTaskSession.id());
+        Run botTaskRun = historical(botTaskSession, "Bot 后台任务执行记录");
+
+        // 入队扫描、单条完成入队与进度统计均应忽略 Bot 隐藏会话
+        assertThat(memories.enqueueHistory()).isZero();
+        memories.enqueueRun(botChatRun.id());
+        memories.enqueueRun(botTaskRun.id());
+        assertThat(memories.claimJob()).isNull();
+        assertThat(service.state().progress().total()).isZero();
+
+        // 模拟从旧版本升级时已误入队的 Bot 隐藏会话任务：recoverJobs 应自动清理，claimJob 与 progress 均不纳管
+        jdbc.update(
+                "INSERT INTO harness_memory_job VALUES (?,?,'PENDING',0,CURRENT_TIMESTAMP,'')",
+                botChatRun.id(),
+                workspaceId);
+        jdbc.update(
+                "INSERT INTO harness_memory_job VALUES (?,?,'COMPLETED',1,CURRENT_TIMESTAMP,'')",
+                botTaskRun.id(),
+                workspaceId);
+        assertThat(memories.claimJob()).isNull();
+        assertThat(service.state().progress().completed()).isZero();
+        memories.recoverJobs();
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM harness_memory_job WHERE run_id IN (?,?)",
+                        Integer.class,
+                        botChatRun.id(),
+                        botTaskRun.id()))
+                .isZero();
+
+        // scope 与 recall 不再把 Bot 隐藏会话当作普通会话记忆来源
+        assertThatThrownBy(() -> memories.scope(botChatRun.id())).isInstanceOf(HarnessException.class);
+        assertThat(service.recall(botChatRun, TokenCounter.approximate(), 1000).entries())
+                .isEmpty();
+    }
 }

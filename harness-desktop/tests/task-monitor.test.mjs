@@ -51,11 +51,11 @@ test('old records exposed by deleting recent history remain silent', () => {
   assert.equal(notifications.length, 0)
 })
 
-test('a previously active group completing without a new message still notifies', () => {
+test('a previously active session completing without a new message still notifies', () => {
   const { monitor, notifications } = setup()
-  const group = { ...task('group', 'RUNNING'), updatedAt: '2026-11-07T13:00:00Z' }
-  monitor.accept(snapshot([group]))
-  monitor.accept(snapshot([], [{ ...group, status: 'COMPLETED' }]))
+  const active = { ...task('session', 'RUNNING'), updatedAt: '2026-11-07T13:00:00Z' }
+  monitor.accept(snapshot([active]))
+  monitor.accept(snapshot([], [{ ...active, status: 'COMPLETED' }]))
   assert.equal(notifications.length, 1)
 })
 
