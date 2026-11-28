@@ -41,18 +41,12 @@ const activeStartupSummary = computed(() =>
     : '已关闭',
 )
 const desktopStartup = !!window.harnessDesktop?.setStartupAnimation
-const startupStatusText = computed(() => {
-  if (desktopStartup) return '设置会自动保存到本地桌面配置，下次打开客户端时即刻生效。'
-  return preferencesPersistent.value
-    ? '设置会自动保存，刷新或下次打开页面时生效。'
-    : '浏览器无法保存偏好，更改仅在当前页面生效。'
-})
 </script>
 <template>
   <section class="appearance-settings" aria-labelledby="theme-title">
     <div class="appearance-heading">
       <h2 id="theme-title">主题</h2>
-      <span class="appearance-current-badge">当前：{{ activeThemeSummary }}</span>
+      <span class="appearance-current-badge">{{ activeThemeSummary }}</span>
     </div>
     <div class="theme-group">
       <div class="theme-choices" role="group" aria-label="自动跟随系统">
@@ -72,7 +66,6 @@ const startupStatusText = computed(() => {
               <UiIcon v-if="themePreference === 'system'" name="check" :size="16" aria-hidden="true" />
               <UiIcon v-else name="monitor" :size="15" aria-hidden="true" />
             </span>
-            <span class="theme-choice-desc">自动跟随操作系统浅色与深色模式切换</span>
           </span>
         </button>
       </div>
@@ -100,12 +93,11 @@ const startupStatusText = computed(() => {
                 <i v-for="(color, index) in choice.swatches" :key="index" :style="{ background: color }"></i>
               </span>
             </span>
-            <span class="theme-choice-desc">{{ choice.description }}</span>
           </span>
         </button>
       </div>
     </div>
-    <p class="appearance-status" role="status">{{ themePersistent ? '主题切换立即生效，选择会自动保存。' : '浏览器无法保存偏好，本次切换仍然生效。' }}</p>
+    <p v-if="!themePersistent" class="appearance-status" role="status">浏览器无法保存偏好，本次切换仍然生效。</p>
 
     <section class="startup-settings" aria-labelledby="startup-animation-title">
       <div class="appearance-heading">
@@ -117,7 +109,6 @@ const startupStatusText = computed(() => {
         <div class="preference-row">
           <div class="preference-copy">
             <label for="startup-animation-toggle">打开客户端时播放启动动画</label>
-            <p id="startup-animation-help">首次使用默认开启，可在进入工作台前展示品牌开场动效，随时支持一键关闭或跳过</p>
           </div>
           <div class="startup-row-controls">
             <button
@@ -127,14 +118,13 @@ const startupStatusText = computed(() => {
               @click="previewStartupAnimation()"
             >
               <UiIcon name="play" :size="13" />
-              <span>预览效果</span>
+              <span>预览</span>
             </button>
             <input
               id="startup-animation-toggle"
               type="checkbox"
               :checked="startupAnimationEnabled"
               :disabled="startupAnimationSaving"
-              aria-describedby="startup-animation-help"
               @change="setStartupAnimationEnabled(($event.target as HTMLInputElement).checked)"
             />
           </div>
@@ -181,14 +171,13 @@ const startupStatusText = computed(() => {
                 </span>
                 <UiIcon v-if="startupAnimationStyle === option.value" name="check" :size="16" aria-hidden="true" />
               </span>
-              <span class="theme-choice-desc">{{ option.description }}</span>
             </span>
           </button>
         </div>
       </div>
 
       <p v-if="startupAnimationError" class="appearance-status" role="alert">{{ startupAnimationError }}</p>
-      <p v-else class="appearance-status" role="status">{{ startupStatusText }}</p>
+      <p v-else-if="!desktopStartup && !preferencesPersistent" class="appearance-status" role="status">浏览器无法保存偏好，更改仅在当前页面生效。</p>
     </section>
   </section>
 </template>

@@ -172,143 +172,126 @@ onUnmounted(() => {
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
     <p v-if="notice" role="status" class="saved-note">{{ notice }}</p>
 
-    <div class="bot-lan-card">
-      <div class="bot-lan-card-head">
-        <div>
-          <h2>局域网移动伴侣</h2>
-          <p>按需开启独立端口供同一 Wi-Fi 下的手机或平板使用 Bot 团队、查看定时任务和打开小程序。桌面主端口始终仅限本机 <code>127.0.0.1</code> 访问。</p>
-        </div>
+    <div class="bot-lan-card bot-structured-card">
+      <header class="bot-card-header">
+        <h2>局域网移动伴侣</h2>
         <span class="bot-lan-pill" :class="{ running: status?.running }">
           {{ status?.running ? `运行中 · :${status.actualPort}` : '已关闭' }}
         </span>
-      </div>
+      </header>
 
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-lan-enabled">开启局域网访问</label>
-          <p id="bot-lan-enabled-help">默认关闭；随时开关立即生效，无需重启应用</p>
+      <div class="bot-card-body">
+        <div class="bot-lan-controls-grid">
+          <label class="bot-switch-tile" for="bot-lan-enabled">
+            <span>开启局域网访问</span>
+            <input id="bot-lan-enabled" v-model="enabled" type="checkbox" :disabled="loading || saving" />
+          </label>
+          <label class="bot-switch-tile" for="bot-lan-approval">
+            <span>允许手机审批 Bot 命令</span>
+            <input id="bot-lan-approval" v-model="allowRemoteApproval" type="checkbox" :disabled="loading || saving" />
+          </label>
+          <div class="bot-port-tile">
+            <label for="bot-lan-port">服务端口</label>
+            <input id="bot-lan-port" v-model.number="port" class="bot-lan-port-input" type="number" min="1024" max="65535" :disabled="loading || saving" />
+          </div>
         </div>
-        <input id="bot-lan-enabled" v-model="enabled" type="checkbox" :disabled="loading || saving" aria-describedby="bot-lan-enabled-help" />
       </div>
 
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-lan-port">独立服务端口</label>
-          <p id="bot-lan-port-help">范围 1024–65535，默认 4317（与主服务端口隔离）</p>
-        </div>
-        <input id="bot-lan-port" v-model.number="port" class="bot-lan-port-input" type="number" min="1024" max="65535" :disabled="loading || saving" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-lan-approval">允许手机端审批 Bot 后台任务命令</label>
-          <p id="bot-lan-approval-help">默认关闭；开启后也仅限审批 Bot 后台任务触发的待批命令，无法触及普通开发会话</p>
-        </div>
-        <input id="bot-lan-approval" v-model="allowRemoteApproval" type="checkbox" :disabled="loading || saving" aria-describedby="bot-lan-approval-help" />
-      </div>
-
-      <div class="bot-lan-actions">
+      <footer class="bot-card-footer">
         <button type="button" class="primary" :disabled="loading || saving || !isDirty" @click="saveSettings">
           {{ saving ? '应用中…' : '保存并应用' }}
         </button>
-      </div>
+      </footer>
     </div>
 
-    <div v-if="status?.running" class="bot-lan-card bot-lan-connect-card">
-      <div class="bot-lan-qr-pane">
-        <svg
-          v-if="qr"
-          class="bot-lan-qr-svg"
-          :viewBox="`0 0 ${qr.viewBoxSize} ${qr.viewBoxSize}`"
-          role="img"
-          :aria-label="`扫码打开 ${activeUrl}`"
-          shape-rendering="crispEdges"
-        >
-          <rect width="100%" height="100%" fill="#ffffff" />
-          <path :d="qr.path" fill="#111827" />
-        </svg>
-        <small>同一局域网手机扫码打开</small>
-      </div>
+    <div v-if="status?.running" class="bot-lan-card bot-structured-card" :class="{ 'is-waiting-pair': !!status.pendingPairing }">
+      <header class="bot-card-header">
+        <h3>扫码连接与配对</h3>
+        <span v-if="status.pendingPairing" class="bot-lan-pill running">等待确认 · {{ status.pendingPairing.userAgent || '移动设备' }}</span>
+      </header>
 
-      <div class="bot-lan-connect-info">
-        <h3>连接地址</h3>
-        <div v-if="status.urls.length > 1" class="bot-lan-nic-picker">
-          <label for="bot-lan-nic">本机网卡地址</label>
-          <select id="bot-lan-nic" v-model="selectedUrl">
-            <option v-for="url in status.urls" :key="url" :value="url">{{ url }}</option>
-          </select>
+      <div class="bot-card-body bot-lan-unified-connect">
+        <div class="bot-lan-qr-pane">
+          <svg
+            v-if="qr"
+            class="bot-lan-qr-svg"
+            :viewBox="`0 0 ${qr.viewBoxSize} ${qr.viewBoxSize}`"
+            role="img"
+            :aria-label="`扫码打开 ${activeUrl}`"
+            shape-rendering="crispEdges"
+          >
+            <rect width="100%" height="100%" fill="#ffffff" />
+            <path :d="qr.path" fill="#111827" />
+          </svg>
         </div>
-        <div class="bot-lan-url-row">
-          <code>{{ activeUrl || '未检测到局域网 IP' }}</code>
-          <button type="button" :disabled="!activeUrl" @click="copyUrl">
-            <UiIcon :name="copied ? 'check' : 'copy'" :size="14" />
-            <span>{{ copied ? '已复制' : '复制' }}</span>
-          </button>
-        </div>
-        <ol class="bot-lan-steps">
-          <li>确保手机与当前电脑连接在同一 Wi-Fi / 局域网。</li>
-          <li>用手机相机或浏览器打开上方二维码或地址，点击「获取配对码」。</li>
-          <li>在下方的配对框中输入手机屏幕上的 <strong>4 位数字</strong> 完成信任授权。</li>
-        </ol>
-      </div>
-    </div>
 
-    <div v-if="status?.running" class="bot-lan-card" :class="{ 'is-waiting-pair': !!status.pendingPairing }">
-      <div class="bot-lan-card-head">
-        <div>
-          <h3>配对新设备</h3>
-          <p v-if="status.pendingPairing">
-            收到来自 <strong>{{ status.pendingPairing.userAgent || '移动设备' }}</strong> 的配对请求，请在 2 分钟内输入手机上显示的 4 位配对码。
-          </p>
-          <p v-else>等待手机发起配对请求… 在手机页面点击「获取配对码」后此处会自动亮起。</p>
-        </div>
-        <span v-if="status.pendingPairing" class="bot-lan-pill running">等待确认</span>
-      </div>
-      <form class="bot-lan-pair-form" @submit.prevent="confirmPair">
-        <input
-          v-model="pairCode"
-          type="text"
-          inputmode="numeric"
-          maxlength="4"
-          placeholder="4 位配对码"
-          class="bot-lan-code-input"
-          :disabled="pairing"
-        />
-        <input
-          v-model="deviceName"
-          type="text"
-          maxlength="80"
-          placeholder="设备备注名（可选，如 我的 iPhone）"
-          class="bot-lan-name-input"
-          :disabled="pairing"
-        />
-        <button type="submit" class="primary" :disabled="pairing || pairCode.trim().length !== 4">
-          {{ pairing ? '确认中…' : '确认配对' }}
-        </button>
-      </form>
-    </div>
-
-    <div class="bot-lan-card">
-      <div class="bot-lan-card-head">
-        <div>
-          <h3>已配对设备（{{ status?.devices.length ?? 0 }}）</h3>
-          <p>仅在本地数据库保存设备令牌的 SHA-256 哈希；移除设备后手机端 Cookie 立即失效。</p>
-        </div>
-      </div>
-
-      <div v-if="status?.devices.length" class="bot-lan-devices">
-        <div v-for="dev in status.devices" :key="dev.id" class="bot-lan-device-row">
-          <div class="bot-lan-device-meta">
-            <strong>{{ dev.name }}</strong>
-            <small>{{ dev.userAgent || '未知客户端' }}</small>
-            <small>配对：{{ formatTime(dev.createdAt) }} · 最近活跃：{{ formatTime(dev.lastSeenAt) }}</small>
+        <div class="bot-lan-connect-stack">
+          <div class="bot-field">
+            <label for="bot-lan-nic">连接地址</label>
+            <div v-if="status.urls.length > 1" class="bot-lan-nic-row">
+              <select id="bot-lan-nic" v-model="selectedUrl">
+                <option v-for="url in status.urls" :key="url" :value="url">{{ url }}</option>
+              </select>
+            </div>
+            <div class="bot-lan-url-row">
+              <code>{{ activeUrl || '未检测到局域网 IP' }}</code>
+              <button type="button" :disabled="!activeUrl" @click="copyUrl">
+                <UiIcon :name="copied ? 'check' : 'copy'" :size="14" />
+                <span>{{ copied ? '已复制' : '复制' }}</span>
+              </button>
+            </div>
           </div>
-          <button type="button" class="bot-lan-revoke-btn" :disabled="revokingId === dev.id" @click="revoke(dev.id, dev.name)">
-            {{ revokingId === dev.id ? '移除中…' : '移除设备' }}
-          </button>
+
+          <form class="bot-field" @submit.prevent="confirmPair">
+            <label for="bot-lan-code">设备配对</label>
+            <div class="bot-lan-pair-form">
+              <input
+                id="bot-lan-code"
+                v-model="pairCode"
+                type="text"
+                inputmode="numeric"
+                maxlength="4"
+                placeholder="4 位配对码"
+                class="bot-lan-code-input"
+                :disabled="pairing"
+              />
+              <input
+                v-model="deviceName"
+                type="text"
+                maxlength="80"
+                placeholder="设备备注名（可选）"
+                class="bot-lan-name-input"
+                :disabled="pairing"
+              />
+              <button type="submit" class="primary" :disabled="pairing || pairCode.trim().length !== 4">
+                {{ pairing ? '确认中…' : '确认配对' }}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
-      <p v-else class="bot-lan-empty">暂无已配对设备。</p>
+    </div>
+
+    <div class="bot-lan-card bot-structured-card">
+      <header class="bot-card-header">
+        <h3>已配对设备</h3>
+        <span class="bot-lan-count">{{ status?.devices.length ?? 0 }}</span>
+      </header>
+
+      <div class="bot-card-body">
+        <div v-if="status?.devices.length" class="bot-lan-devices">
+          <div v-for="dev in status.devices" :key="dev.id" class="bot-lan-device-row">
+            <div class="bot-lan-device-meta">
+              <strong>{{ dev.name }}</strong>
+              <small>{{ dev.userAgent || '未知客户端' }} · 最近活跃 {{ formatTime(dev.lastSeenAt) }}</small>
+            </div>
+            <button type="button" class="bot-lan-revoke-btn" :disabled="revokingId === dev.id" @click="revoke(dev.id, dev.name)">
+              {{ revokingId === dev.id ? '移除中…' : '移除' }}
+            </button>
+          </div>
+        </div>
+        <p v-else class="bot-lan-empty">暂无已配对设备</p>
+      </div>
     </div>
   </section>
 </template>

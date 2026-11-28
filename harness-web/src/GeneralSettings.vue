@@ -13,22 +13,22 @@ const autoScroll = computed({ get: () => preferences.value.autoScroll, set: valu
 <template>
   <section class="general-settings" aria-label="常规偏好">
     <div class="preference-row">
-      <div class="preference-copy"><label id="send-shortcut-label" for="send-shortcut">发送快捷键</label><p id="send-shortcut-help">{{ sendShortcut === 'enter' ? 'Shift + Enter 换行' : 'Enter 换行' }}</p></div>
+      <div class="preference-copy"><label id="send-shortcut-label" for="send-shortcut">发送快捷键</label></div>
       <PreferenceSelect id="send-shortcut" :model-value="sendShortcut" :options="shortcuts" @update:model-value="updatePreferences({ sendShortcut: $event === 'enter' ? 'enter' : 'modifier-enter' })" />
     </div>
     <div class="preference-row">
-      <div class="preference-copy"><p id="font-size-help" class="sr-only">调整整个工作台的文字大小</p><label id="font-size-label" for="font-size">全局字号</label></div>
+      <div class="preference-copy"><label id="font-size-label" for="font-size">全局字号</label></div>
       <PreferenceSelect id="font-size" :model-value="fontSize" :options="fontSizes" @update:model-value="updatePreferences({ chatFontSize: $event === 'small' || $event === 'large' ? $event : 'standard' })" />
     </div>
     <div class="preference-row">
-      <div class="preference-copy"><label for="auto-scroll">自动跟随最新消息</label><p id="auto-scroll-help">向上阅读时暂停跟随</p></div>
-      <input id="auto-scroll" v-model="autoScroll" type="checkbox" aria-describedby="auto-scroll-help" />
+      <div class="preference-copy"><label for="auto-scroll">自动跟随最新消息</label></div>
+      <input id="auto-scroll" v-model="autoScroll" type="checkbox" />
     </div>
-    <p class="preferences-status" role="status">{{ preferencesPersistent ? '更改会自动保存，并立即生效。' : '浏览器无法保存偏好，更改仅在当前页面生效。' }}</p>
     <div v-if="desktopTasks" class="preference-row">
-      <div class="preference-copy"><label for="task-notifications">桌面任务通知</label><p id="task-notifications-help">完成、失败或需要处理时通知；关闭窗口后仍在托盘运行</p></div>
-      <input id="task-notifications" type="checkbox" :checked="taskActivity.notificationsEnabled !== false" :disabled="taskNotificationsBusy" aria-describedby="task-notifications-help" @change="setTaskNotifications(($event.target as HTMLInputElement).checked)" />
+      <div class="preference-copy"><label for="task-notifications">桌面任务通知</label></div>
+      <input id="task-notifications" type="checkbox" :checked="taskActivity.notificationsEnabled !== false" :disabled="taskNotificationsBusy" @change="setTaskNotifications(($event.target as HTMLInputElement).checked)" />
     </div>
-    <p v-if="desktopTasks && taskActivityError" class="preferences-status" role="status">{{ taskActivityError }}</p>
+    <p v-if="!preferencesPersistent" class="preferences-status" role="status">浏览器无法保存偏好，更改仅在当前页面生效。</p>
+    <p v-if="desktopTasks && taskActivityError" class="preferences-status" role="alert">{{ taskActivityError }}</p>
   </section>
 </template>

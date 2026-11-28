@@ -77,12 +77,12 @@ onBeforeUnmount(() => window.clearTimeout(slowTimer))
     </div>
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
     <div v-if="slow && !stats" class="usage-loading" role="status">
-      <p><span class="loading-indicator" aria-hidden="true" />正在读取用量数据<small>首次加载可能需要数秒</small></p>
+      <p><span class="loading-indicator" aria-hidden="true" />正在读取用量数据</p>
       <div class="usage-cards" aria-hidden="true"><div v-for="item in 5" :key="item" class="usage-skeleton" /></div>
       <div class="usage-skeleton tall" aria-hidden="true" />
     </div>
     <div v-if="stats" class="usage-body" :class="{ stale: slow }">
-      <div class="usage-heading-row"><h2 class="usage-heading">{{ rangeLabel }}统计</h2><span>输入含缓存命中</span></div>
+      <div class="usage-heading-row"><h2 class="usage-heading">{{ rangeLabel }}统计</h2></div>
       <div class="usage-cards">
         <div><span>总 tokens</span><strong :title="number(total)">{{ compactTokens(total) }}</strong></div>
         <div><span>输入</span><strong :title="number(stats.totals.inputTokens)">{{ compactTokens(stats.totals.inputTokens) }}</strong></div>
@@ -182,7 +182,6 @@ onBeforeUnmount(() => window.clearTimeout(slowTimer))
           </table>
         </div>
       </template>
-      <p class="settings-footnote">外部 agent 用量读取自本机会话日志，输入 tokens 含缓存命中；Qoder 内置模型只计 credits；Antigravity 仅统计生成了会话记录（transcript）的对话。</p>
     </div>
   </section>
 </template>

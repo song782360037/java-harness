@@ -138,7 +138,6 @@ onMounted(refresh)
     <div class="extension-hero agent-hero">
       <div>
         <h1 id="external-agent-title">外部智能体 <span>External Agents</span></h1>
-        <p>配置可信的本地 ACP v1 stdio 适配器，在对话开头输入 <code>/别名 任务内容</code> 直接委派任务。</p>
       </div>
       <div class="agent-hero-actions">
         <button class="icon-button" type="button" aria-label="刷新外部智能体" title="刷新外部智能体" :disabled="locked" @click="refresh"><UiIcon name="refresh" :size="17" /></button>
@@ -215,13 +214,12 @@ onMounted(refresh)
           <label>启动参数（每行一项）<textarea v-model="args" rows="2" placeholder="可选，每行填写一个参数" spellcheck="false"></textarea></label>
           <label v-if="form.preset !== 'custom'" class="extension-enable-option">
             <input v-model="form.workspaceWrite" type="checkbox">
-            <span>允许请求工作区写入<small class="agent-option-hint">（{{ presets[form.preset].summary }}）</small></span>
+            <span>允许工作区写入</span>
           </label>
           <label class="extension-enable-option">
             <input v-model="form.enabled" type="checkbox">
-            <span>启用（启用后可在对话中通过 <code>/{{ form.alias || '别名' }}</code> 调用）</span>
+            <span>启用 <code>/{{ form.alias || '别名' }}</code></span>
           </label>
-          <p class="extension-callout agent-warning">仅配置受信任的本地程序。外部程序以当前系统账户运行，其直接文件操作不受 Java Harness 的审批和撤销规则约束。</p>
           <p v-if="error" class="extension-feedback" role="alert">{{ error }}</p>
           <p v-else-if="notice" class="agent-notice" role="status"><UiIcon name="check" :size="15" /><span>{{ notice }}</span></p>
           <div v-if="removing" class="dialog-error inline-confirm" role="status">

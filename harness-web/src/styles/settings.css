@@ -249,53 +249,52 @@
 .approval-note { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px 14px; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--text); font-size: var(--font-caption); line-height: 1.7; }
 .approval-note .ui-icon { flex-shrink: 0; margin-top: 3px; color: var(--accent); }
 .approval-card { border: 0.5px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); overflow: hidden; }
-.approval-card-heading { padding: 18px 20px 0; }
+.approval-card-heading { padding: 16px 20px 14px; border-bottom: 0.5px solid var(--border); }
 .approval-card-heading h2 { margin: 0; font-size: var(--font-heading); font-weight: 600; }
 .approval-card-heading p { margin: 4px 0 0; color: var(--muted); font-size: var(--font-caption); }
-.approval-card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px 20px; border-top: 0.5px solid var(--border); }
+.approval-card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 4px 0; }
 /* 键盘聚焦时给吸底条留出高度，避免焦点落在条下。 */
-.reference-settings .settings-content:has(.approval-save-bar) { scroll-padding-bottom: 120px; }
-/* 滚动区的底部内边距会让吸底条悬空，用同色投影盖住它下方露出的内容。 */
-.approval-save-bar { position: sticky; bottom: 0; z-index: 1; border: 0.5px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 56px 0 var(--page); }
+.reference-settings .settings-content:has(.approval-save-bar) { scroll-padding-bottom: 80px; }
+.approval-save-bar { position: sticky; bottom: 0; z-index: 1; padding: 10px 0 4px; background: var(--page); }
 .approval-rule-example { display: block; margin-top: 8px; color: var(--muted); font-size: var(--font-caption); line-height: 1.6; overflow-wrap: anywhere; }
-.approval-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; padding: 16px 20px 20px; }
+.approval-rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 18px 20px 20px; }
 .approval-rule { display: flex; flex-direction: column; min-width: 0; }
-.approval-rule-heading { display: flex; align-items: center; gap: 8px; }
+.approval-rule-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .reference-settings .approval-rule-heading label { margin: 0; color: var(--text); font-size: var(--font-body); font-weight: 550; }
 .approval-rule-icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; }
 .is-deny .approval-rule-icon { color: var(--danger); background: var(--danger-bg); }
 .is-ask .approval-rule-icon { color: var(--warning); background: var(--warning-bg); }
 .is-allow .approval-rule-icon { color: var(--success); background: var(--success-bg); }
-.approval-rule-count { margin-left: auto; color: var(--faint); font-size: var(--font-caption); font-variant-numeric: tabular-nums; }
-/* 说明预留两行高度，让三栏输入框顶部对齐。 */
+.approval-rule-count { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .approval-rule p { min-height: 3.2em; margin: 6px 0 10px; color: var(--muted); font-size: var(--font-caption); line-height: 1.6; }
-.approval-rule textarea { flex: 1; display: block; width: 100%; min-height: 140px; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--page); color: var(--text); font: var(--font-caption)/1.7 ui-monospace, 'Cascadia Code', Consolas, monospace; resize: vertical; transition: border-color .16s, background .16s; }
-.approval-rule textarea:focus { border-color: var(--border-strong); background: var(--surface); }
-.reviewer-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 16px 20px 20px; }
-.reference-settings .reviewer-option { position: relative; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--text); cursor: pointer; transition: border-color .16s, background .16s; }
-.reference-settings .reviewer-option:hover { border-color: var(--border-strong); }
-.reference-settings .reviewer-option.selected { border-color: var(--accent); background: var(--accent-soft); }
+.approval-rule textarea { flex: 1; display: block; width: 100%; min-height: 148px; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--page); color: var(--text); font: var(--font-caption)/1.7 ui-monospace, 'Cascadia Code', Consolas, monospace; resize: vertical; transition: border-color .16s, background .16s; }
+.approval-rule textarea:focus { border-color: var(--accent); background: var(--surface); outline: none; }
+.reviewer-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 18px 20px 20px; }
+.reference-settings .reviewer-option { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--page); color: var(--text); cursor: pointer; transition: border-color .16s, background .16s, box-shadow .16s; }
+.reference-settings .reviewer-option:hover { border-color: var(--border-strong); background: var(--surface); }
+.reference-settings .reviewer-option.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
 .reviewer-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .reviewer-option:has(input:disabled) { cursor: default; opacity: .7; }
 .reviewer-option input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.reviewer-option strong { display: flex; align-items: center; gap: 8px; font-size: var(--font-body); font-weight: 550; }
+.reviewer-option strong { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: var(--font-body); font-weight: 550; white-space: nowrap; }
 .reviewer-option.selected strong { color: var(--accent); }
 .reviewer-option small { color: var(--muted); font-size: var(--font-caption); line-height: 1.6; }
-.reviewer-badge { padding: 1px 7px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 500; line-height: 1.6; }
+.reviewer-badge { padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 10.5px; font-weight: 500; line-height: 1.5; }
 .reviewer-config { display: grid; gap: 12px; padding: 0 20px 20px; }
 .reviewer-panel { min-width: 0; padding: 14px 16px 16px; border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--page); }
-.reviewer-panel h3 { margin: 0; font-size: var(--font-body); font-weight: 550; }
+.reviewer-panel h3 { margin: 0 0 12px; font-size: var(--font-body); font-weight: 600; }
 .reviewer-panel > p { margin: 4px 0 12px; color: var(--muted); font-size: var(--font-caption); }
 .approval-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .reference-settings .approval-grid label { display: block; margin: 0; color: var(--muted); font-size: var(--font-caption); font-weight: 500; }
 .reference-settings .approval-input { display: block; width: 100%; box-sizing: border-box; min-height: 36px; margin-top: 6px; padding: 7px 10px; border-radius: var(--radius-md); font-size: var(--font-caption); }
 .reference-settings select.approval-input { display: flex; }
 .reference-settings .approval-check { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; color: var(--muted); font-size: var(--font-caption); }
-@media (max-width: 620px) {
-  .approval-card-heading { padding: 16px 16px 0; }
-  .approval-rules, .reviewer-options { grid-template-columns: minmax(0, 1fr); padding: 14px 16px 16px; }
+@media (max-width: 680px) {
+  .approval-card-heading { padding: 14px 16px; }
+  .approval-rules { grid-template-columns: minmax(0, 1fr); padding: 14px 16px 16px; }
+  .reviewer-options { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px 16px 16px; }
   .approval-rule p { min-height: 0; }
   .approval-grid { grid-template-columns: minmax(0, 1fr); }
   .reviewer-config { padding: 0 16px 16px; }
-  .approval-card-footer { padding: 12px 16px; }
+  .approval-card-footer { padding: 8px 0; }
 }

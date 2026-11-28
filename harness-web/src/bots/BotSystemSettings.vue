@@ -123,162 +123,125 @@ onMounted(() => { void load() })
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
     <p v-if="notice" role="status" class="saved-note">{{ notice }}</p>
 
-    <form class="bot-lan-card" @submit.prevent="saveSearch">
-      <div class="bot-lan-card-head">
-        <div>
-          <h2>联网搜索（web_search / web_fetch）</h2>
-          <p>供主工作台与 Bot 后台任务共同检索公开网页。API Key 使用本地 AES-GCM 密钥加密保存；网页正文抓取 <code>web_fetch</code> 默认内建 SSRF 内网防护。</p>
-        </div>
+    <form class="bot-lan-card bot-structured-card" @submit.prevent="saveSearch">
+      <header class="bot-card-header">
+        <h2>联网搜索</h2>
         <span class="bot-lan-pill" :class="{ running: searchForm.provider !== 'NONE' || searchForm.fallbackFreeEnabled }">
           {{ searchForm.provider === 'NONE' ? (searchForm.fallbackFreeEnabled ? '免 Key 兜底' : '已关闭') : searchForm.provider }}
         </span>
-      </div>
+      </header>
 
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-search-provider">搜索引擎</label>
-          <p>支持 Tavily、Brave、DeepSeek Search（可自动复用已配 DeepSeek 提供商 Key）、自定义 HTTP 接口或免 Key 搜索</p>
+      <div class="bot-card-body">
+        <div class="bot-field-grid two-cols">
+          <div class="bot-field" :class="{ 'span-full': !needsApiKey }">
+            <label for="bot-search-provider">搜索引擎</label>
+            <select id="bot-search-provider" v-model="searchForm.provider" :disabled="loading || savingSearch">
+              <option value="DUCKDUCKGO">DuckDuckGo（免 Key）</option>
+              <option value="TAVILY">Tavily Search</option>
+              <option value="BRAVE">Brave Search</option>
+              <option value="DEEPSEEK">DeepSeek Search</option>
+              <option value="CUSTOM">自定义 JSON 接口</option>
+              <option value="NONE">关闭</option>
+            </select>
+          </div>
+
+          <div v-if="needsApiKey" class="bot-field">
+            <label for="bot-search-key">API Key</label>
+            <div class="bot-key-field">
+              <input
+                id="bot-search-key"
+                v-model="searchForm.apiKey"
+                :type="showKey ? 'text' : 'password'"
+                autocomplete="new-password"
+                :placeholder="searchState?.apiKeyConfigured ? `已保存（${searchState.apiKeyHint}），留空不变` : searchForm.provider === 'DEEPSEEK' && searchState?.deepSeekKeyAvailable ? '留空复用 DeepSeek Key' : '输入 API Key'"
+                :disabled="loading || savingSearch || searchForm.clearApiKey"
+              />
+              <button type="button" class="icon-button" :aria-label="showKey ? '隐藏' : '显示'" @click="showKey = !showKey">
+                <UiIcon :name="showKey ? 'eye' : 'eye-off'" :size="15" />
+              </button>
+            </div>
+          </div>
+
+          <div v-if="searchForm.provider === 'CUSTOM'" class="bot-field span-full">
+            <label for="bot-search-endpoint">接口地址</label>
+            <input
+              id="bot-search-endpoint"
+              v-model="searchForm.endpointUrl"
+              type="url"
+              placeholder="https://search.example.com/api"
+              :disabled="loading || savingSearch"
+            />
+          </div>
+
+          <div class="bot-field">
+            <label for="bot-search-results">单次结果数（1–10）</label>
+            <input id="bot-search-results" v-model.number="searchForm.maxResults" type="number" min="1" max="10" :disabled="loading || savingSearch" />
+          </div>
+
+          <div class="bot-field">
+            <label for="bot-search-timeout">请求超时（秒）</label>
+            <input id="bot-search-timeout" v-model.number="searchForm.timeoutSeconds" type="number" min="5" max="45" :disabled="loading || savingSearch" />
+          </div>
         </div>
-        <select id="bot-search-provider" v-model="searchForm.provider" :disabled="loading || savingSearch">
-          <option value="DUCKDUCKGO">DuckDuckGo（免 Key 默认）</option>
-          <option value="TAVILY">Tavily Search API</option>
-          <option value="BRAVE">Brave Search API</option>
-          <option value="DEEPSEEK">DeepSeek Search API</option>
-          <option value="CUSTOM">自定义 JSON 搜索接口</option>
-          <option value="NONE">关闭主搜索引擎</option>
-        </select>
-      </div>
 
-      <div v-if="searchForm.provider === 'CUSTOM'" class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-search-endpoint">自定义接口 URL</label>
-          <p>接收 POST <code>{"query","count"}</code>，返回 <code>{"results":[{"title","url","snippet"}]}</code></p>
-        </div>
-        <input
-          id="bot-search-endpoint"
-          v-model="searchForm.endpointUrl"
-          type="url"
-          placeholder="https://search.example.com/api"
-          :disabled="loading || savingSearch"
-        />
-      </div>
-
-      <div v-if="needsApiKey" class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-search-key">
-            搜索 API Key
-            <small v-if="searchState?.apiKeyConfigured">（当前已保存 {{ searchState.apiKeyHint }}）</small>
-            <small v-else-if="searchForm.provider === 'DEEPSEEK' && searchState?.deepSeekKeyAvailable">（留空将自动复用已配置的 DeepSeek 提供商 Key）</small>
+        <div class="bot-toggle-strip">
+          <label class="bot-switch-item" for="bot-search-fallback">
+            <span>免 Key 搜索兜底</span>
+            <input id="bot-search-fallback" v-model="searchForm.fallbackFreeEnabled" type="checkbox" :disabled="loading || savingSearch" />
           </label>
-          <p>留空保持原 Key 不变；勾选清除可移除已存密钥</p>
-        </div>
-        <div class="bot-key-field">
-          <input
-            id="bot-search-key"
-            v-model="searchForm.apiKey"
-            :type="showKey ? 'text' : 'password'"
-            autocomplete="new-password"
-            placeholder="输入新的 API Key…"
-            :disabled="loading || savingSearch || searchForm.clearApiKey"
-          />
-          <button type="button" class="icon-button" :aria-label="showKey ? '隐藏' : '显示'" @click="showKey = !showKey">
-            <UiIcon :name="showKey ? 'eye' : 'eye-off'" :size="15" />
-          </button>
+          <label v-if="needsApiKey && searchState?.apiKeyConfigured" class="bot-switch-item" for="bot-search-clear-key">
+            <span>清除已保存 Key</span>
+            <input id="bot-search-clear-key" v-model="searchForm.clearApiKey" type="checkbox" :disabled="loading || savingSearch" />
+          </label>
         </div>
       </div>
 
-      <div v-if="needsApiKey && searchState?.apiKeyConfigured" class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-search-clear-key">清除已保存的搜索 API Key</label>
-          <p>保存后将删除本地加密存储的搜索密钥</p>
-        </div>
-        <input id="bot-search-clear-key" v-model="searchForm.clearApiKey" type="checkbox" :disabled="loading || savingSearch" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-search-fallback">允许免 Key 免费搜索兜底</label>
-          <p>当未填 Key 或主搜索引擎异常时，自动回退到免 Key 搜索避免任务卡壳</p>
-        </div>
-        <input id="bot-search-fallback" v-model="searchForm.fallbackFreeEnabled" type="checkbox" :disabled="loading || savingSearch" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-search-results">单次最大结果数（1–10）</label>
-          <p>控制搜索结果条数以平衡上下文长度</p>
-        </div>
-        <input id="bot-search-results" v-model.number="searchForm.maxResults" class="bot-lan-port-input" type="number" min="1" max="10" :disabled="loading || savingSearch" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-search-timeout">联网请求超时（秒，5–45）</label>
-          <p>同时应用于 web_search 与 web_fetch</p>
-        </div>
-        <input id="bot-search-timeout" v-model.number="searchForm.timeoutSeconds" class="bot-lan-port-input" type="number" min="5" max="45" :disabled="loading || savingSearch" />
-      </div>
-
-      <div class="bot-lan-actions">
+      <footer class="bot-card-footer">
         <button type="submit" class="primary" :disabled="loading || savingSearch">
           {{ savingSearch ? '保存中…' : '保存联网设置' }}
         </button>
-      </div>
+      </footer>
     </form>
 
-    <form class="bot-lan-card" @submit.prevent="saveLimits">
-      <div class="bot-lan-card-head">
-        <div>
-          <h2>Bot 后台任务精细化限流与超时</h2>
-          <p>控制后台任务并发排队、总时长上限、单条命令超时保护以及长期记忆条数上限。</p>
+    <form class="bot-lan-card bot-structured-card" @submit.prevent="saveLimits">
+      <header class="bot-card-header">
+        <h2>后台任务限流与超时</h2>
+      </header>
+
+      <div class="bot-card-body">
+        <div class="bot-field-grid three-cols">
+          <div class="bot-field">
+            <label for="bot-limit-concurrent">最大并发任务</label>
+            <input id="bot-limit-concurrent" v-model.number="limitsForm.maxConcurrentTasks" type="number" min="1" max="10" :disabled="loading || savingLimits" />
+          </div>
+
+          <div class="bot-field">
+            <label for="bot-limit-task-min">任务总超时（分钟）</label>
+            <input id="bot-limit-task-min" v-model.number="limitsForm.taskTimeoutMinutes" type="number" min="1" max="120" :disabled="loading || savingLimits" />
+          </div>
+
+          <div class="bot-field">
+            <label for="bot-limit-cmd-sec">单命令超时（秒）</label>
+            <input id="bot-limit-cmd-sec" v-model.number="limitsForm.commandTimeoutSeconds" type="number" min="10" max="1800" :disabled="loading || savingLimits" />
+          </div>
+
+          <div class="bot-field">
+            <label for="bot-limit-silence-sec">无响应超时（秒）</label>
+            <input id="bot-limit-silence-sec" v-model.number="limitsForm.modelSilenceSeconds" type="number" min="10" max="3600" :disabled="loading || savingLimits" />
+          </div>
+
+          <div class="bot-field">
+            <label for="bot-limit-facts">每范围记忆上限</label>
+            <input id="bot-limit-facts" v-model.number="limitsForm.maxFactsPerScope" type="number" min="5" max="200" :disabled="loading || savingLimits" />
+          </div>
         </div>
       </div>
 
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-limit-concurrent">最大并发后台任务数（1–10）</label>
-          <p>超出上限的新后台任务自动进入排队（QUEUED），有空位即自动拉起</p>
-        </div>
-        <input id="bot-limit-concurrent" v-model.number="limitsForm.maxConcurrentTasks" class="bot-lan-port-input" type="number" min="1" max="10" :disabled="loading || savingLimits" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-limit-task-min">单个后台任务总超时（分钟，1–120）</label>
-          <p>超时后自动中止该后台任务，防止无限空转</p>
-        </div>
-        <input id="bot-limit-task-min" v-model.number="limitsForm.taskTimeoutMinutes" class="bot-lan-port-input" type="number" min="1" max="120" :disabled="loading || savingLimits" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-limit-cmd-sec">单条命令最大超时（秒，10–1800）</label>
-          <p>默认 300 秒（5 分钟）；超时仅中止该条命令，后台任务可继续收尾</p>
-        </div>
-        <input id="bot-limit-cmd-sec" v-model.number="limitsForm.commandTimeoutSeconds" class="bot-lan-port-input" type="number" min="10" max="1800" :disabled="loading || savingLimits" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-limit-silence-sec">模型连续无响应超时（秒，10–3600）</label>
-          <p>默认 300 秒；聊天或后台任务连续无新输出/工具推进时自动中止并保留已输出内容，等待命令审批期间自动暂停计时</p>
-        </div>
-        <input id="bot-limit-silence-sec" v-model.number="limitsForm.modelSilenceSeconds" class="bot-lan-port-input" type="number" min="10" max="3600" :disabled="loading || savingLimits" />
-      </div>
-
-      <div class="preference-row">
-        <div class="preference-copy">
-          <label for="bot-limit-facts">每范围长期记忆条数上限（5–200）</label>
-          <p>用户共享记忆与每个 Bot 专属记忆分别计数，超出后淘汰最早条目</p>
-        </div>
-        <input id="bot-limit-facts" v-model.number="limitsForm.maxFactsPerScope" class="bot-lan-port-input" type="number" min="5" max="200" :disabled="loading || savingLimits" />
-      </div>
-
-      <div class="bot-lan-actions">
+      <footer class="bot-card-footer">
         <button type="submit" class="primary" :disabled="loading || savingLimits">
-          {{ savingLimits ? '保存中…' : '保存运行限流' }}
+          {{ savingLimits ? '保存中…' : '保存限流设置' }}
         </button>
-      </div>
+      </footer>
     </form>
   </section>
 </template>

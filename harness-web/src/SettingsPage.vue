@@ -199,7 +199,6 @@ onMounted(() => { pageTitle.value?.focus(); void load() })
       <nav class="settings-nav" aria-label="设置分类">
         <div class="settings-brand"><img class="brand-icon" src="/harness-icon.svg" width="34" height="34" alt="" /><span class="brand-copy"><strong>Harness</strong></span></div>
         <button class="back-button" aria-label="返回工作区" title="返回工作区" :disabled="busy || workspaceBusy || pluginBusy" @click="emit('close')"><UiIcon name="back" :size="16" /><span>返回工作区</span></button>
-        <p class="nav-group-label">基础设置</p>
         <button v-for="item in visibleSections" :key="item.id" :class="{ selected: section === item.id }" :aria-current="section === item.id ? 'page' : undefined" :disabled="busy || workspaceBusy || pluginBusy" @click="section = item.id"><UiIcon :name="item.icon" :size="17" />{{ item.label }}</button>
       </nav>
       <div class="settings-content" :class="{ 'extensions-content': section === 'plugins', 'model-settings-content': section === 'models', 'workspace-settings-content': section === 'workspace' }">
@@ -293,7 +292,7 @@ onMounted(() => { pageTitle.value?.focus(); void load() })
             </details>
           </fieldset>
         </div>
-        <footer class="model-editor-footer"><span>仅保存当前模型，新任务生效</span><button type="button" :disabled="busy" @click="closeModelEditor">取消</button><button type="submit" class="primary" :disabled="busy">{{ busy ? '保存中…' : '保存模型' }}</button></footer>
+        <footer class="model-editor-footer"><button type="button" :disabled="busy" @click="closeModelEditor">取消</button><button type="submit" class="primary" :disabled="busy">{{ busy ? '保存中…' : '保存模型' }}</button></footer>
       </form>
     </dialog>
   </main>
