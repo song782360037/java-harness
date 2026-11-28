@@ -40,7 +40,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 
 ```powershell
 .\mvnw.cmd -B -ntp clean verify
-java -jar harness-server\target\harness-server-0.4.0.jar
+java -jar harness-server\target\harness-server-0.5.0.jar
 ```
 
 默认监听 `127.0.0.1:8080`。检查 [应用存活状态](http://127.0.0.1:8080/actuator/health)，预期返回 `{"status":"UP"}`。
@@ -75,7 +75,7 @@ npm --prefix harness-web run dev
 npm --prefix harness-web ci
 npm --prefix harness-web run build
 .\mvnw.cmd -B -ntp -Pweb clean verify
-java -jar harness-server\target\harness-server-0.4.0.jar
+java -jar harness-server\target\harness-server-0.5.0.jar
 ```
 
 此时访问 [Java Harness](http://127.0.0.1:8080/) 使用工作台。前端资源位于 JAR 的 `BOOT-INF/classes/static`，最终运行只需要 JDK，不需要 Node.js。
@@ -103,7 +103,7 @@ npm --prefix harness-web run build
 
 “设置 → 常规”可选择发送快捷键（默认 Ctrl / ⌘ + Enter，或 Enter 发送、Shift + Enter 换行）、全局字号（基准字号 13 / 14 / 16 px，默认 14 px，侧栏、设置、菜单、聊天及执行详情按比例缩放，保留文字层级）和自动跟随最新消息（默认开启，向上阅读时暂停）。既有字号选择自动沿用。关闭自动跟随后新内容不会自动滚动，打开会话时仍定位到最新记录。偏好立即生效，保存在当前浏览器并同步到同站点其他标签页；浏览器禁止存储时仅在当前页面生效。
 
-“设置 → 外观”提供明亮、黑暗、跟随系统三种主题，默认跟随系统。黑暗主题采用柔和的暖灰背景，保留侧栏、内容和输入框的层次。主题即时作用于聊天、侧栏、设置、表单、工具记录和选择菜单，无需保存或重启。选择保存在当前浏览器的当前站点中，刷新后恢复，同站点的其他标签页同步切换；浏览器禁止存储时仍可切换，但无法保证下次打开保留。不改变模型或任务配置。
+“设置 → 外观”提供 9 套精选明暗主题（5 套浅色与 4 套深色）以及桌面端启动动画开关与三种开场风格。主题即时作用于聊天、侧栏、设置、表单、工具记录和选择菜单，无需保存或重启。选择保存在当前浏览器的当前站点中，刷新后恢复，同站点的其他标签页同步切换；浏览器禁止存储时仍可切换，但无法保证下次打开保留。不改变模型或任务配置。
 
 ### 多轮对话与模型输入
 
@@ -167,11 +167,15 @@ Run 记录的 provider 表示适配协议（openai-compatible），model 保存�
 | 工具 | 行为与限制 |
 | --- | --- |
 | `list_directory` | 可选 `path`，默认 `.`；目录树默认深度 3，可设 `depth=1–8`；整个结果最多 200 项、扫描 2000 项 |
+| `find_files` | 必填 `pattern`（glob 通配符），可选 `path`；按路径模式快速查找工作区文件 |
 | `read_file` | 必填 `path`；可选 `start_line` / `end_line`，从 1 开始；每次最多 200 行，文件最大 1 MiB，仅 UTF-8 文本 |
-| `search_files` | 必填 `query`，可选目录 `path`；区分大小写的字面搜索，最多 100 处匹配、2000 条目、8 MiB 实际读取 |
+| `search_files` | 必填 `query`，可选目录 `path`、`regex`、`ignore_case`、`file_pattern`；最多 100 处匹配、2000 条目、8 MiB 实际读取 |
+| `web_search` / `web_fetch` | 联网检索与抓取网页文本，复用「设置 → Bot 与搜索」中的搜索引擎与超时限流配置 |
 | `git_status` | 无参数；显示当前分支与已暂存、未暂存、未跟踪路径；工作区根必须就是 Git 仓库根 |
 | `git_diff` | 必填单个文件 `path`，可选 `staged=true` 查看暂存差异；拒绝目录与通配符；未跟踪文件无补丁，改用 `read_file` |
-| `propose_file_change` | 只生成待审核文件修改；`replace` 唯一匹配 `old_text` 并替换为 `new_text`，`create` 新建且 `old_text` 为空；必填相对 `path`，父目录须已存在 |
+| `propose_file_change` | 只生成待审核文件修改；`replace` 匹配 `old_text` 并替换为 `new_text`（支持 `replace_all=true` 全量替换），`create` 新建且 `old_text` 为空，`delete` 提出删除已存在文件；必填相对 `path`，父目录须已存在 |
+
+此外，绑定 Git 仓库工作区后，可在工作台创建**会话级 Git Worktree 隔离分支**，通过右侧 **Git 变更面板**查看 Diff、暂存/取消暂存、直接提交以及安全回并 Worktree；在会话历史中支持从任意检查点**分叉（Fork）**或**回退（Rewind）**并逆序还原已应用的文件变更。工作区内的 `.harness/instructions.md`、`AGENTS.md`、`CLAUDE.md` 与 `.github/copilot-instructions.md` 会自动作为项目规范加载；`.harness/prompts` 与 `.claude/commands` 中的 Markdown 模板会出现在 `/` 快捷菜单中。
 
 Git 工具只读：不 add、不 commit、不 checkout、不写仓库，也不加载钩子、fsmonitor、外部 diff 驱动或 textconv 过滤器。仅当所选目录本身就是 Git 仓库根目录时提供；目录不是仓库根或本机没有 git 时不出现，也不影响其他工具。`git_status` 与 `git_diff` 复用文件工具的排除规则，被排除路径不会出现在输出中；输出与其他工具同为不可信数据。
 
@@ -191,7 +195,7 @@ Git 工具只读：不 add、不 commit、不 checkout、不写仓库，也不�
 
 让助手读取文件后提出修改，例如“将 App.java 中 value 的初始值从 1 改为 2，生成待审核修改”。回答下方显示“文件修改”卡片，展开可查看增删行、行号及完整修改前后内容，再点击“应用修改”或“拒绝”。生成提案不会修改磁盘；点击应用无需再次调用模型。新建空文件也需确认。差异较大时展示完整内容供审核，不静默省略修改。
 
-每个任务最多 32 个提案；源文件和结果均限 1 MiB 内 UTF-8 文本，单次模型工具参数上限为 1048576 字符。替换要求原文唯一匹配，保留未修改内容及原有 BOM，并将新增段落换行对齐原文件的 LF/CRLF。首版按文件独立处理，仅支持已有目录下修改/新建文件，不提供删除、重命名、创建目录、批量事务、自动回滚；编译测试通过独立命令审批完成。同一文件的相关修改应合并为一个提案，多个提案依次应用可能产生冲突。
+每个任务最多 32 个提案；源文件和结果均限 1 MiB 内 UTF-8 文本，单次模型工具参数上限为 1048576 字符。默认替换要求原文唯一匹配（显式指定 `replace_all=true` 时可全量替换），保留未修改内容及原有 BOM，并将新增段落换行对齐原文件的 LF/CRLF；支持修改、新建与删除已有文件，应用后均支持单条撤销或随会话检查点逆序回退。编译测试通过独立命令审批完成；同一文件的相关修改建议合并为一个提案，多个提案依次应用可能产生冲突。
 
 仅正常完成的任务可应用修改，且当前会话没有活动任务、仍选中提案原工作区。应用前重新读取整个原文件并比对内容；文件已被 IDEA 等程序修改、删除或新建同名文件时标记“文件冲突”，不会覆盖，需要重新生成提案。重复应用已成功的记录只返回结果，不重新写入文件；拒绝后不可再应用。
 
