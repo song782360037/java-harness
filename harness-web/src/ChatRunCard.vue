@@ -32,6 +32,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   freshEnd: []
   timelineLoaded: []
+  fork: [run: Run]
+  rewind: [run: Run]
 }>()
 
 const labels: Record<RunStatus, string> = {
@@ -110,7 +112,7 @@ onUnmounted(() => clearTimeout(copyTimer))
         <Commands v-if="run.workspace" :run-id="run.id" :revision="`${run.status}:${commandRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="commandActivity = $event" />
         <PluginRunDetails :run-id="run.id" :revision="`${run.status}:${commandRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="pluginActivity = $event" />
       </template>
-      <div v-if="!active" class="response-footer"><button class="icon-button" :disabled="!effectiveAnswer" :aria-label="copied ? '已复制回答' : '复制回答'" :title="copied ? '已复制' : '复制回答'" @click="copyAnswer"><UiIcon :name="copied ? 'check' : 'copy'" :size="15" /></button><span :title="contextTitle || undefined">{{ modelLabel }}<template v-if="run.provider !== 'external-acp'"> · {{ effortShortLabel(run.reasoningEffort) }}</template></span><time>{{ new Date(run.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}</time></div>
+      <div v-if="!active" class="response-footer"><button class="icon-button" :disabled="!effectiveAnswer" :aria-label="copied ? '已复制回答' : '复制回答'" :title="copied ? '已复制' : '复制回答'" @click="copyAnswer"><UiIcon :name="copied ? 'check' : 'copy'" :size="15" /></button><button v-if="!sessionLocked" type="button" class="icon-button" aria-label="从本轮分叉出新会话" title="从本轮分叉出新会话" @click="emit('fork', run)"><UiIcon name="branch" :size="14" /></button><button v-if="!sessionLocked" type="button" class="icon-button" aria-label="回退到此检查点" title="回退到此检查点" @click="emit('rewind', run)"><UiIcon name="back" :size="14" /></button><span :title="contextTitle || undefined">{{ modelLabel }}<template v-if="run.provider !== 'external-acp'"> · {{ effortShortLabel(run.reasoningEffort) }}</template></span><time>{{ new Date(run.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}</time></div>
       <p v-if="copyError" role="status" class="run-notice">{{ copyError }}</p>
     </section>
   </article>

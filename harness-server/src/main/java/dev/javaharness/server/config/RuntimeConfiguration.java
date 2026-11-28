@@ -42,6 +42,7 @@ import dev.javaharness.server.service.GitChangesService;
 import dev.javaharness.server.service.LlmApprovalJudge;
 import dev.javaharness.server.service.MemoryService;
 import dev.javaharness.server.service.PromptOptimizationService;
+import dev.javaharness.server.service.SessionCheckpointService;
 import dev.javaharness.server.service.SessionNamingService;
 import dev.javaharness.server.service.SettingsService;
 import dev.javaharness.server.service.UnattendedSubmissions;
@@ -139,6 +140,17 @@ public class RuntimeConfiguration {
     GitChangesService gitChangesService(
             JdbcTemplate jdbc, WorktreeService worktrees, SessionStore sessions) {
         return new GitChangesService(new GitChangesManager(), new GitWorktreeStore(jdbc), worktrees, sessions);
+    }
+
+    @Bean
+    @DependsOnDatabaseInitialization
+    SessionCheckpointService sessionCheckpointService(
+            JdbcTemplate jdbc,
+            PlatformTransactionManager transactions,
+            SessionStore sessions,
+            FileChangeService fileChanges) {
+        return new SessionCheckpointService(
+                jdbc, new TransactionTemplate(transactions), sessions, fileChanges, new GitWorktreeStore(jdbc));
     }
 
     @Bean

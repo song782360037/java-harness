@@ -18,6 +18,7 @@ import PromptOptimizer from './PromptOptimizer.vue'
 import ComposerSelectors from './ComposerSelectors.vue'
 import TokenUsageRing from './TokenUsageRing.vue'
 import WorktreeControl from './WorktreeControl.vue'
+import SessionRewindDialog from './SessionRewindDialog.vue'
 import WorkspaceSettings from './WorkspaceSettings.vue'
 import UiIcon from './UiIcon.vue'
 
@@ -33,7 +34,7 @@ import { modifierKeyLabel, preferences, shouldSendPrompt } from './preferences'
 import { isPaletteShortcut } from './commandPalette'
 import { downloadSessionMarkdown } from './sessionExport'
 import { api, ApiError, isActive, normalizeReasoningDepth, upload, type Run, type RunEvent,
-  type Session, type SessionWorktree, type Snapshot, type Submission, type ModelProfile, type Workspace, type ApprovalMode, type WorktreeMutation, type WorktreeView } from './api'
+  type Session, type SessionForkResult, type SessionRewindResult, type SessionWorktree, type Snapshot, type Submission, type ModelProfile, type Workspace, type ApprovalMode, type WorktreeMutation, type WorktreeView } from './api'
 import { resolveExplorerDirectories } from './worktree'
 import { addMention, attachmentProblem, attachmentsOnlyPrompt, droppedFiles, isImage, isLongPaste, mentionLabel, MAX_ATTACHMENTS, MAX_MENTIONS, nextPastedName, removeFileMentionQuery,
   type Attachment, type DraftAttachment, type FileEntry } from './composer'
@@ -74,7 +75,33 @@ const explorerDirectories = computed(() => {
   const workspace = workspaces.value.find(value => value.id === snapshot.value?.session.workspaceId)
   return resolveExplorerDirectories(snapshot.value?.session.workspace || '', workspace?.directories || [])
 })
+const rewindingRun = ref<Run | null>(null)
 const sessionWorktrees = ref<Record<string, SessionWorktree>>({})
+async function forkAtRun(run: Run) {
+  if (!selectedId.value || current.value || submitting.value || pending.value || loading.value || workspaceChanging.value) return
+  error.value = ''
+  try {
+    const forked = await api<SessionForkResult>(`/sessions/${selectedId.value}/fork`, { throughRunId: run.id })
+    sessions.value = [forked.session, ...sessions.value]
+    await selectSession(forked.session.id)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '分叉会话失败'
+  }
+}
+async function onSessionRewound(result: SessionRewindResult) {
+  rewindingRun.value = null
+  snapshot.value = result.snapshot
+  sessions.value = sessions.value.map(value => value.id === result.snapshot.session.id ? result.snapshot.session : value)
+  if (result.restoredPrompt) {
+    prompt.value = result.restoredPrompt
+    await nextTick()
+    promptInput.value?.focus()
+  }
+  if (selectedId.value) {
+    void loadSessionWorktree(selectedId.value)
+    changeRevisions.value = { ...changeRevisions.value, rewind: (changeRevisions.value.rewind ?? 0) + 1 }
+  }
+}
 const worktreeView = ref<WorktreeView | null>(null)
 const worktreeLoading = ref(false)
 let worktreeRequestSeq = 0
@@ -1101,6 +1128,8 @@ onUnmounted(() => {
           :question-revision="questionRevisions[run.id] ?? 0"
           @fresh-end="freshRunId = ''"
           @timeline-loaded="timelineLoaded"
+          @fork="forkAtRun"
+          @rewind="rewindingRun = $event"
         />
       </div>
       <div class="composer-dock">
@@ -1153,6 +1182,15 @@ onUnmounted(() => {
     <FlowsPage v-if="showFlows" ref="flowPage" v-show="!showSettings" :workspaces="workspaces" :profiles="profiles" :sidebar-collapsed="sidebarCollapsed" :default-workspace-id="snapshot?.session.workspaceId || ''" :default-profile-id="selectedProfileId" :inert="isMobile && !sidebarCollapsed || undefined" @open-session="openAutomationSession" @expand-sidebar="sidebarCollapsed = false" />
     <BotsPage v-if="showBots" ref="botsPage" v-show="!showSettings" :workspaces="workspaces" :profiles="profiles" :sidebar-collapsed="sidebarCollapsed" :inert="isMobile && !sidebarCollapsed || undefined" @open-session="openAutomationSession" @expand-sidebar="sidebarCollapsed = false" @open-devices="openSettings('devices')" @open-models="openSettings('models')" />
     <DesktopUpdateNotice @details="openSettings('updates')" />
+    <SessionRewindDialog
+      v-if="rewindingRun && snapshot?.session.id"
+      :session-id="snapshot.session.id"
+      :runs="snapshot.runs"
+      :target-run="rewindingRun"
+      :has-workspace="!!snapshot.session.workspace"
+      @rewound="onSessionRewound"
+      @close="rewindingRun = null"
+    />
     <dialog ref="workspaceDialog" class="workspace-dialog settings-page" aria-labelledby="workspace-dialog-title" @cancel="workspaceChanging && $event.preventDefault()" @close="browsingWorkspace = false">
       <header class="inspector-header"><h2 id="workspace-dialog-title">{{ editingWorkspace ? '编辑工作区' : '新建工作区' }}</h2><button type="button" class="icon-button" :disabled="workspaceChanging" aria-label="关闭工作区设置" @click="closeWorkspaceDialog"><UiIcon name="close" :size="20" /></button></header>
       <WorkspaceSettings v-if="browsingWorkspace" :session-id="snapshot?.session.id" initial-path="" :initial-workspace="editingWorkspace" :disabled="workspaceSyncing || !!current || submitting || !!pending || loading" @busy="workspaceSaving = $event" @saved="workspacePicked" @cancel="closeWorkspaceDialog" />
