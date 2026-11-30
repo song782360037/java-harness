@@ -106,6 +106,7 @@
 .composer-chip { display: flex; align-items: center; gap: 7px; padding: 7px 8px; border: 0.5px solid transparent; background: var(--subtle); font-size: var(--font-caption); max-width: 190px; min-width: 0; min-height: 32px; border-radius: var(--radius-md); }
 .composer-chip > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-chip[aria-expanded=true] { background: var(--accent-soft); border-color: var(--border-strong); color: var(--accent); }
+.composer-chip.is-unconfigured { color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 58%, var(--subtle)); border-color: color-mix(in srgb, var(--accent) 24%, transparent); }
 .effort-chip { color: var(--muted); }
 .effort-chip.is-max > svg:first-child { color: var(--accent); }
 /* 最高思考深度的文字流光，滑块与输入区入口共用。 */

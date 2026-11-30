@@ -29,12 +29,28 @@
     return preference
   }
   const colorScheme = () => schemes[resolve()] || 'light'
-  function apply() {
+  let switchFrame = 0
+  function apply(suppressTransition) {
+    const root = document.documentElement
     const resolvedTheme = resolve()
     const scheme = colorScheme()
-    document.documentElement.dataset.theme = resolvedTheme
-    document.documentElement.dataset.colorScheme = scheme
-    document.documentElement.style.colorScheme = scheme
+    if (suppressTransition && typeof window.requestAnimationFrame === 'function') {
+      if (switchFrame && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(switchFrame)
+      root.dataset.themeSwitching = '1'
+      root.dataset.theme = resolvedTheme
+      root.dataset.colorScheme = scheme
+      root.style.colorScheme = scheme
+      switchFrame = window.requestAnimationFrame(() => {
+        switchFrame = window.requestAnimationFrame(() => {
+          delete root.dataset.themeSwitching
+          switchFrame = 0
+        })
+      })
+    } else {
+      root.dataset.theme = resolvedTheme
+      root.dataset.colorScheme = scheme
+      root.style.colorScheme = scheme
+    }
     for (const listener of listeners) listener()
   }
   window.harnessTheme = Object.freeze({
@@ -46,12 +62,12 @@
       preference = normalize(value)
       try { window.localStorage.setItem(key, preference); persistent = true }
       catch { persistent = false }
-      apply()
+      apply(true)
     },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
   })
   if (mediaQuery) {
-    const onSystemChange = () => { if (preference === 'system') apply() }
+    const onSystemChange = () => { if (preference === 'system') apply(true) }
     if (typeof mediaQuery.addEventListener === 'function') mediaQuery.addEventListener('change', onSystemChange)
     else if (typeof mediaQuery.addListener === 'function') mediaQuery.addListener(onSystemChange)
   }
@@ -59,7 +75,7 @@
     if (event.storageArea !== storage || (event.key !== key && event.key !== null)) return
     preference = normalize(event.newValue)
     persistent = true
-    apply()
+    apply(true)
   })
-  apply()
+  apply(false)
 })()

@@ -120,7 +120,7 @@ function outsideResize() { close() }
     <template v-if="!workspaceOnly">
     <span class="selector-divider" aria-hidden="true"></span>
     <div class="selector-anchor">
-      <button id="composer-model" ref="modelButton" type="button" class="composer-chip" :disabled="disabled" :aria-expanded="open === 'model'" aria-controls="model-options" aria-label="选择模型" :title="selected ? `${selected.providerName} / ${selected.modelName}` : '请选择模型'" @click="toggle('model')"><span>{{ selected?.displayName || selected?.modelName || '选择模型' }}</span><UiIcon class="chevron" name="down" :size="12" /></button>
+      <button id="composer-model" ref="modelButton" type="button" class="composer-chip" :class="{ 'is-unconfigured': !selected?.model.configured }" :disabled="disabled" :aria-expanded="open === 'model'" aria-controls="model-options" aria-label="选择模型" :title="selected ? `${selected.providerName} / ${selected.modelName}` : '请选择模型'" @click="toggle('model')"><span>{{ selected?.displayName || selected?.modelName || '选择模型' }}</span><UiIcon class="chevron" name="down" :size="12" /></button>
       <div v-if="open === 'model'" id="model-options" :style="menuPosition" ref="panel" @keydown="navigate" class="selector-popover model-popover" aria-label="可用模型">
         <div class="popover-heading">模型</div>
         <input ref="searchInput" v-model="search" class="model-search" placeholder="搜索模型或提供商" aria-label="搜索模型或提供商" @keydown.enter.prevent />

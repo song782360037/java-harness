@@ -197,7 +197,7 @@ const mode = computed<'levelup' | 'reply' | 'notice' | 'task' | 'idle'>(() => {
     </div>
 
     <button
-      v-else
+      v-else-if="card || notice"
       type="button"
       class="dynamic-island"
       :class="[`is-${mode}`, { expanded, 'is-failed': notice?.kind === 'TASK_FAILED', 'is-debug': debugMode }]"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import UiIcon from '../UiIcon.vue'
+import TaskCenterButton from '../TaskCenterButton.vue'
 import BotLookAvatar from './BotLookAvatar.vue'
 import BotMarkdownContent from './BotMarkdownContent.vue'
 import BotSkillOfferCard from './BotSkillOfferCard.vue'
@@ -46,9 +47,11 @@ const props = defineProps<{
   viewingApp?: BotMiniApp | null
   backJump?: { botId: string; botName: string } | null
   answeringOfferId?: string
+  loadError?: string
 }>()
 
 const emit = defineEmits<{
+  retryLoad: []
   send: [payload: { content: string; quoteSeq: number | null; attachmentIds?: string[]; viewingMiniAppId?: string }]
   stop: []
   deleteEntries: [seqs: number[]]
@@ -652,6 +655,7 @@ onUnmounted(() => {
           <UiIcon name="panel" :size="15" />
           <span class="bot-panel-toggle-label">详情</span>
         </button>
+        <TaskCenterButton />
       </div>
     </header>
 
@@ -695,8 +699,15 @@ onUnmounted(() => {
 
     <div ref="timelineRef" class="bot-timeline" @scroll="onTimelineScroll">
       <div v-if="!thread" class="bot-empty-thread">
-        <span class="loading-indicator"></span>
-        <p>正在加载对话…</p>
+        <template v-if="loadError">
+          <UiIcon name="warning" :size="24" />
+          <p>暂时无法连接 Bot 服务</p>
+          <button type="button" class="primary" @click="emit('retryLoad')">重新连接</button>
+        </template>
+        <template v-else>
+          <span class="loading-indicator"></span>
+          <p>正在加载对话…</p>
+        </template>
       </div>
       <template v-else>
         <div v-if="!thread.entries.length && !thread.streaming" class="bot-welcome">

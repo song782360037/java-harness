@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, ApiError, type Workspace } from './api'
 import MemoryGraph from './MemoryGraph.vue'
 import UiIcon from './UiIcon.vue'
+import TaskCenterButton from './TaskCenterButton.vue'
 import { memoryKinds, memoryStatuses, memoryColors, memoryTopics, type MemoryEntry, type MemoryPage, type MemoryRelation, type MemoryState } from './memory'
 
 const props = defineProps<{ workspaces: Workspace[]; defaultWorkspaceId: string; sidebarCollapsed: boolean }>()
@@ -23,6 +24,12 @@ const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const combinedError = computed(() => error.value || automaticError.value)
+function retryAll() {
+  void load()
+  clearTimeout(processingTimer)
+  void loadAutomatic()
+}
 const mode = ref<'graph' | 'list'>('list')
 const detailClose = ref<HTMLButtonElement>()
 let detailTrigger: HTMLElement | SVGElement | null = null
@@ -184,18 +191,20 @@ onUnmounted(() => { disposed = true; loadVersion++; detailVersion++; clearTimeou
   <main class="main-panel memories-page">
     <header class="workspace-header">
       <div class="workspace-title"><button v-if="sidebarCollapsed" class="icon-button" aria-label="展开侧栏" @click="emit('expand-sidebar')"><UiIcon name="panel" /></button><span class="header-breadcrumb">工作台 <span aria-hidden="true">/</span></span><h1>长期记忆</h1></div>
-      <button class="memory-settings-link" :disabled="busy" @click="emit('open-settings')"><UiIcon name="settings" :size="15" />记忆设置</button>
+      <div class="header-meta">
+        <button class="memory-settings-link" :disabled="busy" @click="emit('open-settings')"><UiIcon name="settings" :size="15" />记忆设置</button>
+        <TaskCenterButton />
+      </div>
     </header>
     <div class="memory-toolbar">
       <select v-model="workspaceId" aria-label="记忆范围" :disabled="busy"><option value="">全局记忆</option><option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">{{ workspace.name }}</option></select>
       <label class="memory-search"><UiIcon name="search" :size="16" /><input v-model="query" maxlength="200" placeholder="搜索记忆" aria-label="搜索记忆" :disabled="busy" /></label>
       <select v-model="status" aria-label="记忆状态" :disabled="busy"><option value="">全部状态</option><option v-for="(label, value) in memoryStatuses" :key="value" :value="value">{{ label }}</option></select>
       <div class="memory-view-switch segmented" aria-label="视图"><button :aria-pressed="mode === 'graph'" @click="mode = 'graph'">图谱</button><button :aria-pressed="mode === 'list'" @click="mode = 'list'">列表</button></div>
-      <button class="icon-button" :disabled="loading || busy" aria-label="刷新记忆" title="刷新记忆" @click="load()"><UiIcon name="refresh" :size="16" /></button>
+      <button class="icon-button" :disabled="loading || busy" aria-label="刷新记忆" title="刷新记忆" @click="retryAll()"><UiIcon name="refresh" :size="16" /></button>
     </div>
     <div v-if="automatic" class="memory-automatic-status" role="status"><span class="memory-status-state" :class="{ enabled: automatic.settings.enabled }"><i aria-hidden="true"></i>{{ automatic.settings.enabled ? '自动记忆已开启' : '自动记忆已关闭' }}</span><template v-if="automatic.settings.enabled"><span>已处理 {{ automatic.progress.completed + automatic.progress.skipped }} / {{ automatic.progress.total }} 段对话</span><span v-if="automatic.progress.running">正在生成</span><span v-if="automatic.progress.failed">失败 {{ automatic.progress.failed }}</span></template></div>
-    <p v-if="automaticError" class="memory-banner memory-error" role="alert">{{ automaticError }}</p>
-    <p v-if="error" class="memory-banner memory-error" role="alert">{{ error }} <button :disabled="busy || loading" @click="load()">刷新重试</button></p>
+    <p v-if="combinedError" class="memory-banner memory-error" role="alert"><span>{{ combinedError }}</span><button :disabled="busy || loading" @click="retryAll()">刷新重试</button></p>
     <p v-if="notice" class="memory-banner" role="status">{{ notice }}<button class="icon-button" aria-label="关闭提示" @click="notice = ''"><UiIcon name="close" :size="14" /></button></p>
     <div class="memory-workbench" :class="{ 'has-detail': selectedId }" :aria-busy="loading">
       <aside class="memory-categories" aria-label="主题分类">
@@ -213,7 +222,7 @@ onUnmounted(() => { disposed = true; loadVersion++; detailVersion++; clearTimeou
             <span class="memory-list-meta">{{ memoryKinds[entry.kind] }}<small>{{ memoryStatuses[entry.status] }}</small></span><strong>{{ entry.title }}</strong><p>{{ entry.content }}</p><span class="memory-list-tags">{{ entry.tags.join(' / ') }}</span>
           </button>
         </div>
-        <div v-else class="memory-empty"><UiIcon name="memory" :size="26" /><h2>{{ loading ? '正在读取记忆…' : query || status ? '没有匹配的记忆' : !automatic ? '正在读取设置…' : !automatic.settings.enabled ? '自动记忆尚未开启' : automatic.progress.pending || automatic.progress.running ? '正在从对话生成记忆' : '暂时没有可保留的记忆' }}</h2><button v-if="!loading && !query && !status && automatic && !automatic.settings.enabled" class="memory-primary" @click="emit('open-settings')">前往设置开启</button></div>
+        <div v-else class="memory-empty"><UiIcon :name="combinedError && !loading ? 'warning' : 'memory'" :size="26" /><h2>{{ loading ? '正在读取记忆…' : combinedError ? '暂时无法读取记忆' : query || status ? '没有匹配的记忆' : !automatic ? '正在读取设置…' : !automatic.settings.enabled ? '自动记忆尚未开启' : automatic.progress.pending || automatic.progress.running ? '正在从对话生成记忆' : '暂时没有可保留的记忆' }}</h2><button v-if="!loading && combinedError" class="memory-primary" :disabled="busy" @click="retryAll()">重新加载</button><button v-else-if="!loading && !query && !status && automatic && !automatic.settings.enabled" class="memory-primary" @click="emit('open-settings')">前往设置开启</button></div>
       </section>
       <aside v-if="selectedId" class="memory-inspector" aria-label="记忆详情" @keydown.esc.stop="($event.target as Element).tagName !== 'OPTION' && closeDetail()">
         <div class="memory-inspector-heading"><strong>记忆详情</strong><button ref="detailClose" class="icon-button" aria-label="关闭记忆详情" @click="closeDetail"><UiIcon name="close" :size="17" /></button></div>

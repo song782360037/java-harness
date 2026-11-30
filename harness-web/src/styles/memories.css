@@ -70,7 +70,7 @@
 .memory-graph-legend b.dashed { border-top-style: dashed; }
 .memory-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; height: 100%; padding: 12vh 32px 32px; text-align: center; color: var(--muted); }
 .memory-empty > .ui-icon { padding: 12px; box-sizing: content-box; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
-.memory-empty h2 { margin: 4px 0 0; color: var(--text); font-size: var(--font-heading); font-weight: 600; }
+.memory-empty h2 { margin: 4px 0 0; color: var(--text); font-size: var(--font-heading); font-weight: 600; text-wrap: balance; }
 .memory-empty .memory-primary { margin-top: 6px; }
 
 /* 列表视图 */

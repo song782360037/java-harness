@@ -1,11 +1,9 @@
-.task-center { position: fixed; top: 18px; right: 28px; z-index: 25; }
-.app-shell .workspace-header { padding-right: 174px; transition: padding-right .16s ease; }
-/* 没有活动任务时收成图标，页头操作可以贴近右侧。 */
-.app-shell:has(.task-center-trigger.is-idle) .workspace-header { padding-right: 74px; }
-.task-center-trigger { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 11px; border-radius: 999px; font-size: var(--font-caption); font-weight: 500; color: var(--muted); box-shadow: var(--card-shadow); }
-.task-center-trigger.is-idle { justify-content: center; width: 32px; padding: 0; background: transparent; border-color: transparent; box-shadow: none; }
+.task-center-trigger { display: inline-flex; align-items: center; gap: 6px; height: 30px; min-height: 30px; padding: 0 10px; border-radius: 999px; font-size: var(--font-caption); font-weight: 500; color: var(--muted); white-space: nowrap; flex-shrink: 0; box-shadow: var(--card-shadow); }
+.task-center-trigger.is-idle { justify-content: center; width: 32px; height: 32px; min-height: 32px; padding: 0; background: transparent; border-color: transparent; box-shadow: none; }
+.task-center-trigger.is-idle:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: transparent; }
 .task-center-trigger.needs-attention { color: var(--warning); background: var(--warning-bg); border-color: color-mix(in srgb, var(--warning) 28%, transparent); }
-.task-waiting-count { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; color: var(--on-accent); background: var(--accent); border-radius: 9px; font-size: 11px; font-weight: 600; }
+.task-center-trigger.is-error { color: var(--danger); background: color-mix(in srgb, var(--danger-bg) 68%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 28%, var(--border)); }
+.task-waiting-count { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; color: var(--on-accent); background: var(--accent); border-radius: 9px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .task-center-dialog { position: fixed; inset: 64px 28px auto auto; transform-origin: top right; margin: 0; padding: 0; width: 490px; max-width: calc(100vw - 32px); color: var(--text); background: var(--surface); border: .5px solid var(--border-strong); border-radius: var(--radius-xl); box-shadow: var(--popover-shadow); overflow: hidden; }
 .task-center-dialog::backdrop { background: color-mix(in srgb, var(--scrim) 45%, transparent); backdrop-filter: blur(2px); }
 .task-center-heading { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 8px; }
@@ -29,7 +27,7 @@
 .task-center-error { margin: 0; padding: 10px 18px; color: var(--danger); font-size: var(--font-caption); }
 .task-center-footer { padding: 12px 18px; border-top: .5px solid var(--border); color: var(--muted); font-size: var(--font-caption); }
 @media (max-width: 780px) {
-  .task-center { top: 12px; right: 16px; }
   .task-center-dialog { right: 16px; }
-  .app-shell .workspace-header { padding-right: 150px; }
+  .task-center-trigger { min-height: 36px; height: 36px; }
+  .task-center-trigger.is-idle { width: 40px; height: 40px; min-height: 40px; }
 }

@@ -5,6 +5,12 @@ import type { TaskActivity, TaskActivitySnapshot } from './taskActivityModel'
 export const taskActivity = shallowRef<TaskActivitySnapshot>({ active: [], recent: [] })
 export const taskActivityError = shallowRef('')
 export const taskNotificationsBusy = shallowRef(false)
+export const taskCenterRequest = shallowRef<{ seq: number; trigger: HTMLElement | null }>({ seq: 0, trigger: null })
+
+/** 从任意页头的文档流入口打开全局任务中心，并记录触发元素以便关闭后归还焦点。 */
+export function openTaskCenter(trigger: HTMLElement | null = null) {
+  taskCenterRequest.value = { seq: taskCenterRequest.value.seq + 1, trigger }
+}
 
 /** 桌面由主进程持续监测；浏览器只轮询一个轻量接口。 */
 export function connectTaskActivity(open: (task: TaskActivity) => void) {

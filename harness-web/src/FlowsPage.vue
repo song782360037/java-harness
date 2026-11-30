@@ -7,6 +7,7 @@ import { isOpen, itemState, needsUser, pendingText, stepStateLabel, type FlowDef
 import FlowDiagram from './FlowDiagram.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import UiIcon from './UiIcon.vue'
+import TaskCenterButton from './TaskCenterButton.vue'
 const props = defineProps<{ workspaces: Workspace[]; profiles: ModelProfile[]; sidebarCollapsed: boolean; defaultWorkspaceId: string; defaultProfileId: string }>()
 const emit = defineEmits<{ openSession: [id: string]; expandSidebar: [] }>()
 const summaries = ref<FlowSummary[]>([])
@@ -255,9 +256,12 @@ onUnmounted(() => {
   <main class="main-panel flows-page" aria-labelledby="flows-title">
     <header class="workspace-header">
       <div class="workspace-title"><button v-if="sidebarCollapsed" class="icon-button" aria-label="展开侧栏" title="展开侧栏" @click="emit('expandSidebar')"><UiIcon name="panel" /></button><span class="header-breadcrumb">工作台 <span aria-hidden="true">/</span></span><h1 id="flows-title">流水线</h1></div>
-      <button v-if="summaries.length" type="button" class="primary" :disabled="busy || loading" @click="openDesigner(false)"><UiIcon name="plus" :size="15" />新建流水线</button>
+      <div class="header-meta">
+        <button v-if="summaries.length" type="button" class="primary" :disabled="busy || loading" @click="openDesigner(false)"><UiIcon name="plus" :size="15" />新建流水线</button>
+        <TaskCenterButton />
+      </div>
     </header>
-    <div v-if="actionError || error" class="error-banner" role="alert">{{ actionError || error }}</div>
+    <div v-if="actionError || error" class="error-banner" role="alert"><span>{{ actionError || error }}</span><button type="button" :disabled="busy || loading" @click="actionError = ''; load()">重试</button></div>
     <div class="flows-body" :aria-busy="loading">
       <p v-if="loading" class="flows-empty"><span class="loading-indicator"></span>正在读取流水线…</p>
       <div v-else-if="!summaries.length" class="flows-empty">

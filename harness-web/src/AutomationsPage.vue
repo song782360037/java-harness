@@ -5,6 +5,7 @@ import { emptyDraft, executionState, formatTime, scheduleLabel, scheduleOptions,
   type Automation, type AutomationDraft, type AutomationExecution } from './automations'
 import type { FlowSummary } from './flows'
 import UiIcon from './UiIcon.vue'
+import TaskCenterButton from './TaskCenterButton.vue'
 const props = defineProps<{ workspaces: Workspace[]; profiles: ModelProfile[]; sidebarCollapsed: boolean; defaultWorkspaceId: string; defaultProfileId: string }>()
 const emit = defineEmits<{ openSession: [id: string]; openFlow: [flowId: string, itemId?: string]; expandSidebar: [] }>()
 const automations = ref<Automation[]>([])
@@ -125,9 +126,12 @@ onUnmounted(() => window.clearInterval(pollTimer))
   <main class="main-panel automations-page" aria-labelledby="automations-title">
     <header class="workspace-header">
       <div class="workspace-title"><button v-if="sidebarCollapsed" class="icon-button" aria-label="展开侧栏" title="展开侧栏" @click="emit('expandSidebar')"><UiIcon name="panel" /></button><span class="header-breadcrumb">工作台 <span aria-hidden="true">/</span></span><h1 id="automations-title">自动化</h1></div>
-      <button v-if="automations.length" type="button" class="primary automation-create" :disabled="busy || loading" @click="openEditor()"><UiIcon name="plus" :size="15" />新建自动化</button>
+      <div class="header-meta">
+        <button v-if="automations.length" type="button" class="primary automation-create" :disabled="busy || loading" @click="openEditor()"><UiIcon name="plus" :size="15" />新建自动化</button>
+        <TaskCenterButton />
+      </div>
     </header>
-    <div v-if="error" class="error-banner" role="alert">{{ error }}</div>
+    <div v-if="error" class="error-banner" role="alert"><span>{{ error }}</span><button type="button" :disabled="loading || busy" @click="load()">重试</button></div>
     <div class="automations-body" :aria-busy="loading">
       <p v-if="loading" class="automations-empty"><span class="loading-indicator"></span>正在读取自动化…</p>
       <div v-else-if="!automations.length" class="automations-empty">

@@ -958,6 +958,8 @@ onUnmounted(() => {
         :compact-layout="compactRosterMode"
         :has-configured-model="hasConfiguredModel"
         :viewing-app="viewingApp"
+        :load-error="error"
+        @retry-load="error = ''; loadWorkspace()"
         :back-jump="currentBackJump"
         :answering-offer-id="answeringOfferId"
         @send="sendMessage"

@@ -2,6 +2,7 @@
 import DesktopUpdateNotice from './DesktopUpdateNotice.vue'
 import StartupSplash from './StartupSplash.vue'
 import TaskCenter from './TaskCenter.vue'
+import TaskCenterButton from './TaskCenterButton.vue'
 import { connectTaskActivity, taskActivity } from './taskActivity'
 import { finishStartupSplash, previewStartupAnimation, startupSplash } from './startupAnimation'
 import type { TaskActivity } from './taskActivityModel'
@@ -343,8 +344,9 @@ async function loadSentAttachments(id: string, version: number, runs: number) {
     if (version === revision && request === sentAttachmentsRequest) { sentAttachments.value = values; sentAttachmentsKey = key }
   } catch { /* 下次刷新重试 */ }
 }
+const activeWorkspace = computed(() => workspaces.value.find(value => value.id === snapshot.value?.session.workspaceId))
 const defaultSuggestions = [
-  { icon: 'folder', title: '了解项目', description: '从结构到入口，建立全局视图', prompt: '查看项目结构，读取构建配置，并结合源码解释程序入口。' },
+  { icon: 'folder', title: '了解项目', description: '理清项目结构与程序入口', prompt: '查看项目结构，读取构建配置，并结合源码解释程序入口。' },
   { icon: 'scan', title: '定位问题', description: '从现象出发，找到问题所在', prompt: '请帮我定位一个问题，先告诉我需要提供哪些错误信息和复现步骤。' },
   { icon: 'branch', title: '梳理调用链', description: '连接模块，理清执行脉络', prompt: '分析项目的核心模块和调用关系，标明关键类与方法。' },
 ]
@@ -1117,16 +1119,17 @@ onUnmounted(() => {
           <button v-if="snapshot?.session.workspace" type="button" class="icon-button header-explorer-button" :class="{ active: showExplorer }" :aria-pressed="showExplorer" aria-label="切换工作区文件浏览栏" title="工作区文件与代码预览" @click="showExplorer = !showExplorer"><UiIcon name="folder" :size="16" /></button>
           <button v-if="snapshot?.runs.length" type="button" class="icon-button" aria-label="导出当前会话为 Markdown" title="导出为 Markdown" @click="exportCurrentSession"><UiIcon name="download" :size="16" /></button>
           <button type="button" class="header-command-button" :disabled="workspaceChanging || settingsBusy" aria-label="打开快速命令面板" :title="`快速命令与全文搜索 (${modifierKeyLabel} + K)`" @click="showCommandPalette = true"><UiIcon name="search" :size="14" /><kbd>{{ modifierKeyLabel }} K</kbd></button>
+          <TaskCenterButton />
         </div>
       </header>
-      <div v-if="error" class="error-banner" role="alert">{{ error }} <button @click="selectedId ? selectSession(selectedId) : initialize()">重新连接</button></div>
+      <div v-if="error" class="error-banner" role="alert"><span>{{ error }}</span><button @click="selectedId ? selectSession(selectedId) : initialize()">重新连接</button></div>
       <div class="workbench-body"><div class="chat-panel">
       <div ref="timeline" class="timeline" aria-label="对话记录" :aria-busy="loading" @scroll.passive="trackTimeline">
         <div v-if="loading && !launching" class="empty-state"><span class="loading-indicator"></span><p>正在读取会话…</p></div>
         <div v-else-if="!snapshot?.runs.length && !launching" class="welcome">
           <div class="welcome-copy">
-            <p class="welcome-eyebrow"><span aria-hidden="true"></span>{{ workspaces.find(value => value.id === snapshot?.session.workspaceId)?.name || '新的任务' }}</p>
             <h2>今天想推进什么？</h2>
+            <p v-if="activeWorkspace" class="welcome-workspace"><UiIcon :name="activeWorkspace.icon || 'folder'" :size="15" :style="{ color: activeWorkspace.color }" /><span>{{ activeWorkspace.name }}</span></p>
           </div>
         </div>
         <article v-if="launching && !snapshot?.runs.length" class="run-card">
@@ -1168,8 +1171,6 @@ onUnmounted(() => {
           </div>
           <p v-if="optimizationError" id="prompt-optimization-error" class="prompt-optimization-error" role="alert">{{ optimizationError }}</p>
           <div v-if="pending" v-show="!submitting" class="pending-note">上次提交结果待确认，重试不会重复创建任务。<template v-if="pending.attachmentIds?.length || pending.mentions?.length">重试将带上 {{ pending.attachmentIds?.length || 0 }} 个附件、{{ pending.mentions?.length || 0 }} 个引用。</template></div>
-          <p v-else-if="externalDraftProblem" class="configuration-hint"><span>{{ externalDraftProblem.text }}</span><button v-if="externalDraftProblem.action === 'agents'" type="button" @click="openSettings('agents')">前往配置 <UiIcon name="chevron" :size="12" /></button><button v-else-if="externalDraftProblem.action === 'workspace'" type="button" @click="browseWorkspace()">新建工作区 <UiIcon name="chevron" :size="12" /></button></p>
-          <p v-else-if="!externalComposer && !model?.configured && !loading" class="configuration-hint"><span>连接一个模型，即可开始对话</span><button type="button" @click="openSettings('models')">配置模型 <UiIcon name="chevron" :size="12" /></button></p>
           <div class="composer-actions">
             <ComposerAddMenu :disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging" :workspace="!!snapshot?.session.workspace" @files="addFiles" @mention="startMention" @command="startCommand" />
             <ComposerSelectors :profiles="profiles" :model-id="selectedProfileId" :effort="reasoningEffort" :workspace-id="snapshot?.session.workspaceId || ''" :workspaces="workspaces" :disabled="submitting || !!pending || loading || workspaceChanging" :workspace-disabled="!!current || !!worktreeView?.enabled" :workspace-only="externalComposer" :approval-mode="approvalMode" @model="chooseProfile" @effort="reasoningEffort = $event" @approval="approvalMode = $event" @settings="openSettings('models')" @workspace="chooseWorkspace" @browse="browseWorkspace()" @edit="browseWorkspace(workspaces.find(value => value.id === snapshot?.session.workspaceId))" />
@@ -1179,7 +1180,11 @@ onUnmounted(() => {
             <button v-else type="submit" class="send-button" :class="{ 'is-ready': sendReady }" :disabled="optimizingPrompt || loading || submitting || workspaceChanging || (!pending && (!canUseDraftRoute || !hasDraftContent || attachmentsBlocked || (!!selectedId && !snapshot)))" :aria-label="pending && !submitting ? '重试提交' : '发送消息'" :title="pending && !submitting ? '重试提交' : sendShortcutHint"><UiIcon :name="pending && !submitting ? 'refresh' : 'arrow'" :size="18" /></button>
           </div>
         </form>
-        <div class="composer-caption"><span>{{ sendShortcutHint }}</span></div>
+        <div class="composer-caption">
+          <p v-if="!pending && externalDraftProblem" class="configuration-hint"><span>{{ externalDraftProblem.text }}</span><button v-if="externalDraftProblem.action === 'agents'" type="button" @click="openSettings('agents')">前往配置 <UiIcon name="chevron" :size="12" /></button><button v-else-if="externalDraftProblem.action === 'workspace'" type="button" @click="browseWorkspace()">新建工作区 <UiIcon name="chevron" :size="12" /></button></p>
+          <p v-else-if="!pending && !externalComposer && !model?.configured && !loading" class="configuration-hint"><span>连接一个模型，即可开始对话</span><button type="button" @click="openSettings('models')">配置模型 <UiIcon name="chevron" :size="12" /></button></p>
+          <span class="composer-shortcut-hint">{{ sendShortcutHint }}</span>
+        </div>
         <div v-if="!snapshot?.runs.length && !loading && !launching" class="suggestion-list"><button v-for="item in suggestions" :key="item.title" :disabled="optimizingPrompt || submitting || !!pending" @click="useSuggestion(item.prompt)"><UiIcon :name="item.icon" :size="18" /><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><UiIcon class="suggestion-arrow" name="chevron" :size="13" /></button></div>
       </div>
       </div>
@@ -1287,8 +1292,22 @@ onUnmounted(() => {
   border-radius: 4px;
   background: var(--surface);
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.3;
   color: var(--muted);
+}
+@media (hover: none), (max-width: 520px) {
+  .header-command-button {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  .header-command-button kbd {
+    display: none;
+  }
 }
 </style>
