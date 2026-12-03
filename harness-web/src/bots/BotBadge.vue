@@ -163,6 +163,7 @@ function commitRename() {
           <BotDesk
             :card="card"
             :playbook-count="playbookCount"
+            :skill-count="skillCount ?? 0"
             :routine-count="routineCount"
             :file-count="fileCount"
             :app-count="appCount"

@@ -13,6 +13,7 @@ import {
 const props = defineProps<{
   card: BotCard
   playbookCount: number
+  skillCount?: number
   routineCount: number
   fileCount: number
   appCount: number
@@ -49,6 +50,8 @@ const tierRank = computed(() => {
     default: return 1
   }
 })
+const totalAbilities = computed(() => props.playbookCount + (props.skillCount ?? 0))
+const avatarClipId = computed(() => `desk-avatar-clip-${props.card.bot.id.replace(/[^a-zA-Z0-9_-]/g, '')}`)
 const avatarMarkup = computed(() => {
   const outfit = parseOutfitJson(props.card.bot.outfitJson)
   return renderBotAvatarInner(props.card.bot.shape, props.card.bot.color) + renderOutfitOverlays(props.card.bot.shape, outfit)
@@ -148,7 +151,12 @@ onUnmounted(() => {
 <template>
   <div class="bot-desk">
     <div v-if="speech" class="bot-desk-speech">{{ speech }}</div>
-    <svg class="bot-desk-svg" viewBox="0 0 280 164" role="img" :aria-label="`${card.bot.name} 的工位`">
+    <svg class="bot-desk-svg" viewBox="0 0 280 164" preserveAspectRatio="xMidYMid slice" role="img" :aria-label="`${card.bot.name} 的工位`">
+      <defs>
+        <clipPath :id="avatarClipId">
+          <circle cx="130" cy="132" r="17" />
+        </clipPath>
+      </defs>
       <!-- Room wall & window -->
       <rect x="0" y="0" width="280" height="164" rx="12" :fill="wallColor" class="desk-wall" />
       <!-- Expert+ warm rug under desk -->
@@ -162,19 +170,19 @@ onUnmounted(() => {
       <line x1="47" y1="14" x2="47" y2="66" :stroke="frameColor" stroke-width="1.5" />
       <line x1="14" y1="40" x2="80" y2="40" :stroke="frameColor" stroke-width="1.5" />
 
-      <!-- Bookshelf (Playbooks) -->
+      <!-- Bookshelf (Playbooks + Skills) -->
       <g class="desk-hotspot" @click="emit('jumpTab', 'playbooks')">
-        <title>书架：{{ playbookCount }} 条做法（点击查看）</title>
+        <title>书架：{{ playbookCount }} 条做法 · {{ skillCount ?? 0 }} 个技能（点击查看）</title>
         <rect x="96" y="18" width="86" height="6" rx="2" fill="#b79674" />
         <rect
-          v-for="i in Math.min(7, Math.max(1, playbookCount))"
+          v-for="i in Math.min(7, Math.max(1, totalAbilities))"
           :key="i"
           :x="100 + (i - 1) * 11"
-          :y="playbookCount === 0 ? 13 : (i % 3 === 0 ? 4 : 6)"
+          :y="totalAbilities === 0 ? 13 : (i % 3 === 0 ? 4 : 6)"
           width="8.5"
-          :height="playbookCount === 0 ? 5 : (i % 3 === 0 ? 14 : 12)"
+          :height="totalAbilities === 0 ? 5 : (i % 3 === 0 ? 14 : 12)"
           rx="1.5"
-          :fill="playbookCount === 0 ? '#d5ddd7' : (i % 2 === 0 ? card.bot.color : '#5b8a72')"
+          :fill="totalAbilities === 0 ? '#d5ddd7' : (i % 2 === 0 ? card.bot.color : '#5b8a72')"
         />
       </g>
 
@@ -296,7 +304,19 @@ onUnmounted(() => {
         @click="pokeBot"
       >
         <title>点击戳一戳 {{ card.bot.name }}（连戳 5 下有彩蛋）</title>
-        <g transform="translate(106, 108) scale(1.0)" v-html="avatarMarkup" />
+        <g v-if="card.avatarUrl">
+          <circle cx="130" cy="132" r="18.5" :fill="card.bot.color" fill-opacity="0.22" :stroke="card.bot.color" stroke-width="1.5" />
+          <image
+            :href="card.avatarUrl"
+            x="113"
+            y="115"
+            width="34"
+            height="34"
+            preserveAspectRatio="xMidYMid slice"
+            :clip-path="`url(#${avatarClipId})`"
+          />
+        </g>
+        <g v-else transform="translate(106, 108) scale(1.0)" v-html="avatarMarkup" />
         <path v-if="isBusy || poked" d="M111 131a19 19 0 0 1 38 0" fill="none" stroke="#1b221e" stroke-width="3" />
         <rect v-if="isBusy || poked" x="108" y="128" width="5" height="9" rx="2" fill="#1b221e" />
         <rect v-if="isBusy || poked" x="147" y="128" width="5" height="9" rx="2" fill="#1b221e" />

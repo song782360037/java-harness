@@ -30,6 +30,7 @@ const emit = defineEmits<{
   cancelTask: [taskId: string]
   selectBot: [botId: string]
   dismissNotice: []
+  hoverChange: [hovered: boolean]
 }>()
 
 const wrapRef = ref<HTMLElement>()
@@ -156,6 +157,16 @@ const levelUpInfo = computed(() => {
   return { card: target, level: Math.max(2, lv) }
 })
 
+function formatNoticeTime(iso: string): string {
+  const ts = new Date(iso).getTime()
+  if (Number.isNaN(ts)) return ''
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+  if (diffSec < 60) return '刚刚'
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
 const mode = computed<'levelup' | 'reply' | 'notice' | 'task' | 'idle'>(() => {
   if (levelUpInfo.value) return 'levelup'
   if (crossBotReply.value) return 'reply'
@@ -166,7 +177,12 @@ const mode = computed<'levelup' | 'reply' | 'notice' | 'task' | 'idle'>(() => {
 </script>
 
 <template>
-  <div ref="wrapRef" class="island-wrap">
+  <div
+    ref="wrapRef"
+    class="island-wrap"
+    @mouseenter="emit('hoverChange', true)"
+    @mouseleave="emit('hoverChange', false)"
+  >
     <!-- Level-Up Celebration Card -->
     <div v-if="mode === 'levelup' && levelUpInfo && !expanded" class="island-popover is-levelup">
       <LevelUpCard :card="levelUpInfo.card" :new-level="levelUpInfo.level" @dismiss="emit('dismissNotice')" />
@@ -299,13 +315,16 @@ const mode = computed<'levelup' | 'reply' | 'notice' | 'task' | 'idle'>(() => {
       <section v-if="recentNotices.length" class="island-section">
         <header>最近动态</header>
         <button
-          v-for="item in recentNotices.slice(-5).reverse()"
+          v-for="item in recentNotices.slice(-8).reverse()"
           :key="item.id"
           type="button"
           class="island-notice-row"
           @click="if (item.botId) { expanded = false; emit('selectBot', item.botId) }"
         >
-          <strong>{{ item.title }}</strong>
+          <div class="island-notice-top">
+            <strong>{{ item.title }}</strong>
+            <span v-if="item.createdAt" class="island-notice-time">{{ formatNoticeTime(item.createdAt) }}</span>
+          </div>
           <small>{{ item.detail }}</small>
         </button>
       </section>

@@ -12,6 +12,7 @@ const props = defineProps<{
   selectedBotId: string
   outerSidebarCollapsed: boolean
   width?: number
+  draftBotIds?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -36,10 +37,12 @@ const emit = defineEmits<{
 }>()
 
 const search = ref('')
-const statusFilter = ref<'ALL' | 'UNREAD' | 'WORKING' | 'FAILED'>('ALL')
+const statusFilter = ref<'ALL' | 'UNREAD' | 'APPROVAL' | 'WORKING' | 'FAILED'>('ALL')
 const addingSection = ref(false)
 const newSectionName = ref('')
 const draggingBotId = ref('')
+const dragOverBotId = ref('')
+const dragOverSectionId = ref<string | null>(null)
 const showHidden = ref(false)
 
 // Hover status popover
@@ -58,20 +61,24 @@ const visibleBots = computed(() => props.bots.filter(b => !b.bot.hidden))
 const hiddenBots = computed(() => props.bots.filter(b => b.bot.hidden))
 const unreadBotsCount = computed(() => visibleBots.value.filter(b => b.unreadCount > 0).length)
 const totalUnreadCount = computed(() => visibleBots.value.reduce((sum, b) => sum + b.unreadCount, 0))
+const totalApprovalCount = computed(() => visibleBots.value.reduce((sum, b) => sum + b.pendingApprovalCount, 0))
 const workingCount = computed(() => visibleBots.value.filter(b => b.status === 'WORKING' || b.status === 'REPLYING').length)
 const failedCount = computed(() => visibleBots.value.filter(b => b.status === 'FAILED').length)
+const draftBotSet = computed(() => new Set(props.draftBotIds || []))
 
 const filteredBots = computed(() => {
   const q = search.value.trim().toLowerCase()
   const pool = q ? props.bots : visibleBots.value
   return pool.filter(card => {
     if (statusFilter.value === 'UNREAD' && card.unreadCount <= 0) return false
+    if (statusFilter.value === 'APPROVAL' && card.pendingApprovalCount <= 0) return false
     if (statusFilter.value === 'WORKING' && card.status !== 'WORKING' && card.status !== 'REPLYING') return false
     if (statusFilter.value === 'FAILED' && card.status !== 'FAILED') return false
     if (!q) return true
     return `${card.bot.name} ${card.bot.roleSummary} ${card.preview}`.toLowerCase().includes(q)
   })
 })
+const hasActiveFilter = computed(() => !!search.value.trim() || statusFilter.value !== 'ALL')
 
 const pinnedBots = computed(() => filteredBots.value.filter(card => card.bot.main || card.bot.pinned))
 const ungroupedBots = computed(() => filteredBots.value.filter(card => !card.bot.main && !card.bot.pinned && !card.bot.sectionId))
@@ -146,9 +153,28 @@ function onDragStart(botId: string) {
   onRowLeave()
 }
 
+function onDragEnd() {
+  draggingBotId.value = ''
+  dragOverBotId.value = ''
+  dragOverSectionId.value = null
+}
+
+function onDragOverBot(targetId: string) {
+  if (!draggingBotId.value || draggingBotId.value === targetId) return
+  dragOverBotId.value = targetId
+}
+
+function onDragLeaveBot(targetId: string) {
+  if (dragOverBotId.value === targetId) dragOverBotId.value = ''
+}
+
+function onDragLeaveSection(sectionId: string) {
+  if (dragOverSectionId.value === sectionId) dragOverSectionId.value = null
+}
+
 function onDropOnBot(target: BotCard) {
   const sourceId = draggingBotId.value
-  draggingBotId.value = ''
+  onDragEnd()
   if (!sourceId || sourceId === target.bot.id) return
   const ordered = [...props.bots]
   const fromIdx = ordered.findIndex(item => item.bot.id === sourceId)
@@ -167,7 +193,7 @@ function onDropOnBot(target: BotCard) {
 
 function onDropOnSection(sectionId: string) {
   const sourceId = draggingBotId.value
-  draggingBotId.value = ''
+  onDragEnd()
   if (!sourceId) return
   const items: BotLayoutItem[] = props.bots.map((item, idx) => ({
     botId: item.bot.id,
@@ -178,7 +204,17 @@ function onDropOnSection(sectionId: string) {
   emit('reorder', items)
 }
 
+function hasDraft(card: BotCard): boolean {
+  return card.bot.id !== props.selectedBotId && draftBotSet.value.has(card.bot.id)
+}
+
+function clearFilters() {
+  search.value = ''
+  statusFilter.value = 'ALL'
+}
+
 function rowSubtitle(card: BotCard): string {
+  if (card.pendingApprovalCount > 0) return `等待审批 ${card.pendingApprovalCount} 条命令`
   if (card.status === 'FAILED') return card.failedReason || '任务失败'
   if (card.status === 'WORKING') return card.activeTasks[0]?.statusText || card.activeTasks[0]?.title || '后台干活中…'
   if (card.status === 'REPLYING') return '正在回复…'
@@ -211,59 +247,75 @@ function rowSubtitle(card: BotCard): string {
       </div>
     </header>
 
-    <div class="bot-search-box">
-      <UiIcon name="search" :size="14" />
-      <input v-model="search" placeholder="搜索 Bot 或近况" aria-label="搜索 Bot" />
-      <button v-if="search" type="button" class="icon-button" aria-label="清空搜索" @click="search = ''">
-        <UiIcon name="close" :size="12" />
-      </button>
-    </div>
+    <div class="bot-roster-controls">
+      <div class="bot-search-box">
+        <UiIcon name="search" :size="14" />
+        <input v-model="search" placeholder="搜索 Bot 或近况" aria-label="搜索 Bot" />
+        <button v-if="search" type="button" class="icon-button" aria-label="清空搜索" @click="search = ''">
+          <UiIcon name="close" :size="12" />
+        </button>
+      </div>
 
-    <div v-if="unreadBotsCount > 0 || workingCount > 0 || failedCount > 0" class="bot-status-filters">
-      <button
-        v-if="unreadBotsCount > 0"
-        type="button"
-        class="bot-filter-pill is-unread"
-        :class="{ active: statusFilter === 'UNREAD' }"
-        @click="statusFilter = statusFilter === 'UNREAD' ? 'ALL' : 'UNREAD'"
-      >
-        <span class="dot"></span>未读 {{ totalUnreadCount > 99 ? '99+' : totalUnreadCount }}
-      </button>
-      <button
-        v-if="workingCount > 0"
-        type="button"
-        class="bot-filter-pill is-working"
-        :class="{ active: statusFilter === 'WORKING' }"
-        @click="statusFilter = statusFilter === 'WORKING' ? 'ALL' : 'WORKING'"
-      >
-        <span class="dot"></span>干活中 {{ workingCount }}
-      </button>
-      <button
-        v-if="failedCount > 0"
-        type="button"
-        class="bot-filter-pill is-failed"
-        :class="{ active: statusFilter === 'FAILED' }"
-        @click="statusFilter = statusFilter === 'FAILED' ? 'ALL' : 'FAILED'"
-      >
-        <span class="dot"></span>未跑成 {{ failedCount }}
-      </button>
-      <button
-        v-if="totalUnreadCount > 0"
-        type="button"
-        class="bot-filter-pill is-seen-all"
-        title="将全部 Bot 标为已读"
-        @click="statusFilter = statusFilter === 'UNREAD' ? 'ALL' : statusFilter; emit('markAllSeen')"
-      >
-        全部已读
-      </button>
-    </div>
+      <div v-if="totalApprovalCount > 0 || unreadBotsCount > 0 || workingCount > 0 || failedCount > 0" class="bot-status-filters">
+        <button
+          v-if="totalApprovalCount > 0"
+          type="button"
+          class="bot-filter-pill is-approval"
+          :class="{ active: statusFilter === 'APPROVAL' }"
+          @click="statusFilter = statusFilter === 'APPROVAL' ? 'ALL' : 'APPROVAL'"
+        >
+          <span class="dot"></span>待审批 {{ totalApprovalCount }}
+        </button>
+        <button
+          v-if="unreadBotsCount > 0"
+          type="button"
+          class="bot-filter-pill is-unread"
+          :class="{ active: statusFilter === 'UNREAD' }"
+          @click="statusFilter = statusFilter === 'UNREAD' ? 'ALL' : 'UNREAD'"
+        >
+          <span class="dot"></span>未读 {{ totalUnreadCount > 99 ? '99+' : totalUnreadCount }}
+        </button>
+        <button
+          v-if="workingCount > 0"
+          type="button"
+          class="bot-filter-pill is-working"
+          :class="{ active: statusFilter === 'WORKING' }"
+          @click="statusFilter = statusFilter === 'WORKING' ? 'ALL' : 'WORKING'"
+        >
+          <span class="dot"></span>干活中 {{ workingCount }}
+        </button>
+        <button
+          v-if="failedCount > 0"
+          type="button"
+          class="bot-filter-pill is-failed"
+          :class="{ active: statusFilter === 'FAILED' }"
+          @click="statusFilter = statusFilter === 'FAILED' ? 'ALL' : 'FAILED'"
+        >
+          <span class="dot"></span>未跑成 {{ failedCount }}
+        </button>
+        <button
+          v-if="totalUnreadCount > 0"
+          type="button"
+          class="bot-filter-pill is-seen-all"
+          title="将全部 Bot 标为已读"
+          @click="statusFilter = statusFilter === 'UNREAD' ? 'ALL' : statusFilter; emit('markAllSeen')"
+        >
+          全部已读
+        </button>
+      </div>
 
-    <form v-if="addingSection" class="bot-new-section" @submit.prevent="submitSection">
-      <input v-model="newSectionName" placeholder="输入分组名称…" maxlength="60" autofocus />
-      <button type="submit">创建</button>
-    </form>
+      <form v-if="addingSection" class="bot-new-section" @submit.prevent="submitSection">
+        <input v-model="newSectionName" placeholder="输入分组名称…" maxlength="60" autofocus />
+        <button type="submit">创建</button>
+      </form>
+    </div>
 
     <div class="bot-roster-list">
+      <div v-if="hasActiveFilter && !filteredBots.length" class="bot-roster-empty">
+        <p>没有匹配的 Bot</p>
+        <button type="button" class="bot-mini-btn" @click="clearFilters">清空筛选</button>
+      </div>
+
       <!-- Pinned & Main -->
       <div v-if="pinnedBots.length" class="bot-group">
         <div class="bot-group-label">置顶与总管</div>
@@ -272,13 +324,19 @@ function rowSubtitle(card: BotCard): string {
           :key="card.bot.id"
           type="button"
           class="bot-row"
-          :class="{ selected: card.bot.id === selectedBotId }"
+          :class="{
+            selected: card.bot.id === selectedBotId,
+            'is-dragging': draggingBotId === card.bot.id,
+            'is-drag-over': dragOverBotId === card.bot.id,
+          }"
           draggable="true"
           @mouseenter="onRowEnter(card, $event)"
           @mouseleave="onRowLeave"
           @contextmenu="openContextMenu(card, $event)"
           @dragstart="onDragStart(card.bot.id)"
-          @dragover.prevent
+          @dragend="onDragEnd"
+          @dragover.prevent="onDragOverBot(card.bot.id)"
+          @dragleave="onDragLeaveBot(card.bot.id)"
           @drop.prevent="onDropOnBot(card)"
           @click="emit('select', card.bot.id)"
         >
@@ -306,14 +364,17 @@ function rowSubtitle(card: BotCard): string {
                 @blur="commitInlineRename(card)"
               />
               <strong v-else>{{ card.bot.name }}</strong>
-              <span v-if="card.unreadCount > 0 && card.bot.id !== selectedBotId" class="bot-unread-badge">
+              <span v-if="card.pendingApprovalCount > 0" class="bot-approval-badge-mini" :title="`${card.pendingApprovalCount} 条命令等待审批`">
+                审批 {{ card.pendingApprovalCount }}
+              </span>
+              <span v-else-if="card.unreadCount > 0 && card.bot.id !== selectedBotId" class="bot-unread-badge">
                 {{ card.unreadCount > 99 ? '99+' : card.unreadCount }}
               </span>
               <span v-else-if="card.bot.main" class="bot-main-tag">总管</span>
               <span v-else class="bot-lv-tag">Lv.{{ card.experience.level }}</span>
             </div>
-            <p class="bot-row-sub" :class="{ 'is-error': card.status === 'FAILED', 'is-active': card.status === 'WORKING' || card.status === 'REPLYING' }">
-              {{ rowSubtitle(card) }}
+            <p class="bot-row-sub" :class="{ 'is-warn': card.pendingApprovalCount > 0, 'is-error': card.status === 'FAILED', 'is-active': card.status === 'WORKING' || card.status === 'REPLYING' }">
+              <em v-if="hasDraft(card)" class="bot-draft-tag">[草稿]</em>{{ rowSubtitle(card) }}
             </p>
           </div>
         </button>
@@ -324,7 +385,9 @@ function rowSubtitle(card: BotCard): string {
         v-for="sec in sections"
         :key="sec.id"
         class="bot-group"
-        @dragover.prevent
+        :class="{ 'is-drop-target': dragOverSectionId === sec.id }"
+        @dragover.prevent="dragOverSectionId = sec.id"
+        @dragleave="onDragLeaveSection(sec.id)"
         @drop.prevent="onDropOnSection(sec.id)"
       >
         <div class="bot-group-label is-clickable">
@@ -345,13 +408,19 @@ function rowSubtitle(card: BotCard): string {
             :key="card.bot.id"
             type="button"
             class="bot-row"
-            :class="{ selected: card.bot.id === selectedBotId }"
+            :class="{
+              selected: card.bot.id === selectedBotId,
+              'is-dragging': draggingBotId === card.bot.id,
+              'is-drag-over': dragOverBotId === card.bot.id,
+            }"
             draggable="true"
             @mouseenter="onRowEnter(card, $event)"
             @mouseleave="onRowLeave"
             @contextmenu="openContextMenu(card, $event)"
             @dragstart="onDragStart(card.bot.id)"
-            @dragover.prevent
+            @dragend="onDragEnd"
+            @dragover.prevent="onDragOverBot(card.bot.id)"
+            @dragleave="onDragLeaveBot(card.bot.id)"
             @drop.prevent="onDropOnBot(card)"
             @click="emit('select', card.bot.id)"
           >
@@ -379,13 +448,16 @@ function rowSubtitle(card: BotCard): string {
                   @blur="commitInlineRename(card)"
                 />
                 <strong v-else>{{ card.bot.name }}</strong>
-                <span v-if="card.unreadCount > 0 && card.bot.id !== selectedBotId" class="bot-unread-badge">
+                <span v-if="card.pendingApprovalCount > 0" class="bot-approval-badge-mini" :title="`${card.pendingApprovalCount} 条命令等待审批`">
+                  审批 {{ card.pendingApprovalCount }}
+                </span>
+                <span v-else-if="card.unreadCount > 0 && card.bot.id !== selectedBotId" class="bot-unread-badge">
                   {{ card.unreadCount > 99 ? '99+' : card.unreadCount }}
                 </span>
                 <span v-else class="bot-lv-tag">Lv.{{ card.experience.level }}</span>
               </div>
-              <p class="bot-row-sub" :class="{ 'is-error': card.status === 'FAILED', 'is-active': card.status === 'WORKING' || card.status === 'REPLYING' }">
-                {{ rowSubtitle(card) }}
+              <p class="bot-row-sub" :class="{ 'is-warn': card.pendingApprovalCount > 0, 'is-error': card.status === 'FAILED', 'is-active': card.status === 'WORKING' || card.status === 'REPLYING' }">
+                <em v-if="hasDraft(card)" class="bot-draft-tag">[草稿]</em>{{ rowSubtitle(card) }}
               </p>
             </div>
           </button>
@@ -393,20 +465,33 @@ function rowSubtitle(card: BotCard): string {
       </section>
 
       <!-- Ungrouped -->
-      <div v-if="ungroupedBots.length" class="bot-group" @dragover.prevent @drop.prevent="onDropOnSection('')">
+      <div
+        v-if="ungroupedBots.length"
+        class="bot-group"
+        :class="{ 'is-drop-target': dragOverSectionId === '' }"
+        @dragover.prevent="dragOverSectionId = ''"
+        @dragleave="onDragLeaveSection('')"
+        @drop.prevent="onDropOnSection('')"
+      >
         <div class="bot-group-label">团队成员</div>
         <button
           v-for="card in ungroupedBots"
           :key="card.bot.id"
           type="button"
           class="bot-row"
-          :class="{ selected: card.bot.id === selectedBotId }"
+          :class="{
+            selected: card.bot.id === selectedBotId,
+            'is-dragging': draggingBotId === card.bot.id,
+            'is-drag-over': dragOverBotId === card.bot.id,
+          }"
           draggable="true"
           @mouseenter="onRowEnter(card, $event)"
           @mouseleave="onRowLeave"
           @contextmenu="openContextMenu(card, $event)"
           @dragstart="onDragStart(card.bot.id)"
-          @dragover.prevent
+          @dragend="onDragEnd"
+          @dragover.prevent="onDragOverBot(card.bot.id)"
+          @dragleave="onDragLeaveBot(card.bot.id)"
           @drop.prevent="onDropOnBot(card)"
           @click="emit('select', card.bot.id)"
         >
@@ -434,13 +519,16 @@ function rowSubtitle(card: BotCard): string {
                 @blur="commitInlineRename(card)"
               />
               <strong v-else>{{ card.bot.name }}</strong>
-              <span v-if="card.unreadCount > 0 && card.bot.id !== selectedBotId" class="bot-unread-badge">
+              <span v-if="card.pendingApprovalCount > 0" class="bot-approval-badge-mini" :title="`${card.pendingApprovalCount} 条命令等待审批`">
+                审批 {{ card.pendingApprovalCount }}
+              </span>
+              <span v-else-if="card.unreadCount > 0 && card.bot.id !== selectedBotId" class="bot-unread-badge">
                 {{ card.unreadCount > 99 ? '99+' : card.unreadCount }}
               </span>
               <span v-else class="bot-lv-tag">Lv.{{ card.experience.level }}</span>
             </div>
-            <p class="bot-row-sub" :class="{ 'is-error': card.status === 'FAILED', 'is-active': card.status === 'WORKING' || card.status === 'REPLYING' }">
-              {{ rowSubtitle(card) }}
+            <p class="bot-row-sub" :class="{ 'is-warn': card.pendingApprovalCount > 0, 'is-error': card.status === 'FAILED', 'is-active': card.status === 'WORKING' || card.status === 'REPLYING' }">
+              <em v-if="hasDraft(card)" class="bot-draft-tag">[草稿]</em>{{ rowSubtitle(card) }}
             </p>
           </div>
         </button>

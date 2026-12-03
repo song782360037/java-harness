@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { ApprovalMode, ModelProfile, Workspace } from '../api'
 import MarkdownContent from '../MarkdownContent.vue'
+import RunTimeline from '../RunTimeline.vue'
 import UiIcon from '../UiIcon.vue'
 import BotAvatarPicker from './BotAvatarPicker.vue'
 import BotChatPane from './BotChatPane.vue'
@@ -14,6 +15,8 @@ import MiniAppDock from './MiniAppDock.vue'
 import MiniAppWindow from './MiniAppWindow.vue'
 import {
   botApi,
+  botTaskStatusLabel,
+  formatBytes,
   type BotCard,
   type BotDraft,
   type BotEntry,
@@ -76,19 +79,24 @@ function syncLayoutQueries() {
   }
 }
 const activeNotice = ref<IslandNotice | null>(null)
+const noticeQueue = ref<IslandNotice[]>([])
+const islandHovered = ref(false)
 const recentNotices = ref<IslandNotice[]>([])
 let noticeTimer: number | undefined
+let taskPollTimer: number | undefined
 let eventSource: EventSource | null = null
 let reconnectTimer: number | undefined
 let refreshing = false
 let refreshPending = false
 const detailPanelRef = ref<InstanceType<typeof BotDetailPanel>>()
 const chatPaneRef = ref<InstanceType<typeof BotChatPane>>()
+const draftBotIds = ref<string[]>([])
 const backJumpStack = ref<{ botId: string; botName: string; scrollTop: number }[]>([])
 const currentBackJump = computed(() => backJumpStack.value.at(-1) || null)
 
 const SIDEBAR_W_KEY = 'harness.bots.sidebarWidth'
 const DETAIL_W_KEY = 'harness.bots.detailWidth'
+const DOCK_APP_W_KEY = 'harness.bots.dockAppWidth'
 function loadStoredWidth(key: string, fallback: number, min: number, max: number): number {
   if (typeof window === 'undefined') return fallback
   const n = Number(window.localStorage.getItem(key))
@@ -96,13 +104,15 @@ function loadStoredWidth(key: string, fallback: number, min: number, max: number
 }
 const sidebarWidth = ref(loadStoredWidth(SIDEBAR_W_KEY, 256, 210, 360))
 const detailWidth = ref(loadStoredWidth(DETAIL_W_KEY, 336, 280, 460))
-const resizingPane = ref<'sidebar' | 'detail' | null>(null)
+const dockAppWidth = ref(loadStoredWidth(DOCK_APP_W_KEY, 440, 340, 680))
+const resizingPane = ref<'sidebar' | 'detail' | 'dockApp' | null>(null)
 let resizeStart = { x: 0, width: 0 }
 
-function startPaneResize(which: 'sidebar' | 'detail', event: PointerEvent) {
+function startPaneResize(which: 'sidebar' | 'detail' | 'dockApp', event: PointerEvent) {
   event.preventDefault()
   resizingPane.value = which
-  resizeStart = { x: event.clientX, width: which === 'sidebar' ? sidebarWidth.value : detailWidth.value }
+  const curWidth = which === 'sidebar' ? sidebarWidth.value : which === 'dockApp' ? dockAppWidth.value : detailWidth.value
+  resizeStart = { x: event.clientX, width: curWidth }
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
 }
 
@@ -111,6 +121,8 @@ function onPaneResizeMove(event: PointerEvent) {
   const dx = event.clientX - resizeStart.x
   if (resizingPane.value === 'sidebar') {
     sidebarWidth.value = Math.max(210, Math.min(360, resizeStart.width + dx))
+  } else if (resizingPane.value === 'dockApp') {
+    dockAppWidth.value = Math.max(340, Math.min(680, resizeStart.width - dx))
   } else {
     detailWidth.value = Math.max(280, Math.min(460, resizeStart.width - dx))
   }
@@ -121,6 +133,7 @@ function endPaneResize(event: PointerEvent) {
   try {
     window.localStorage.setItem(SIDEBAR_W_KEY, String(sidebarWidth.value))
     window.localStorage.setItem(DETAIL_W_KEY, String(detailWidth.value))
+    window.localStorage.setItem(DOCK_APP_W_KEY, String(dockAppWidth.value))
   } catch { /* ignore */ }
   resizingPane.value = null
   try { (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId) } catch { /* ignore */ }
@@ -141,6 +154,24 @@ const showManualTaskDialog = ref(false)
 const taskForm = reactive({ title: '', instruction: '', playbookId: '' })
 
 const inspectingTask = ref<BotTaskDetail | null>(null)
+const inspectingRun = computed(() => {
+  const detail = inspectingTask.value
+  if (!detail) return null
+  const runs = detail.sessionSnapshot?.runs || []
+  if (!runs.length) return null
+  return runs.find(r => r.id === detail.task.runId) || runs[runs.length - 1]
+})
+const inspectingRevision = computed(() => {
+  const detail = inspectingTask.value
+  if (!detail) return ''
+  const run = inspectingRun.value
+  return `${detail.task.updatedAt}:${detail.sessionSnapshot?.lastSeq ?? 0}:${run?.status ?? ''}:${run?.output.length ?? 0}`
+})
+const inspectingTaskApprovals = computed(() => {
+  const taskId = inspectingTask.value?.task.id
+  if (!taskId) return []
+  return (workspace.value?.pendingApprovals || []).filter(a => a.taskId === taskId)
+})
 const skills = ref<BotSkillSummary[]>([])
 const externalAgents = ref<BotExternalAgent[]>([])
 const previewingFile = ref<(BotFileContent & { botId: string; isImage: boolean; isMarkdown: boolean; rawMode: boolean }) | null>(null)
@@ -159,6 +190,8 @@ interface MountedMiniApp {
   minimized: boolean
   closed: boolean
   hot: boolean
+  docked: boolean
+  initialOffset: { x: number; y: number }
   zIndex: number
   suspendTimer?: number
 }
@@ -166,6 +199,14 @@ const openMiniApps = ref<MountedMiniApp[]>([])
 let nextMiniAppZ = 60
 const dockedApps = computed(() =>
   openMiniApps.value.filter(item => item.minimized && !item.closed).map(item => ({ app: item.bundle.app, hot: item.hot })),
+)
+const dockedSideApp = computed(() =>
+  !detailDrawerMode.value
+    ? (openMiniApps.value.find(item => item.docked && !item.minimized && !item.closed) || null)
+    : null,
+)
+const floatingMiniApps = computed(() =>
+  openMiniApps.value.filter(item => !dockedSideApp.value || item.bundle.app.id !== dockedSideApp.value.bundle.app.id),
 )
 const viewingApp = computed(() => {
   const visible = openMiniApps.value.filter(item => !item.minimized && !item.closed)
@@ -229,17 +270,70 @@ async function jumpBack() {
   chatPaneRef.value?.setScrollTop(top.scrollTop)
 }
 
-function dismissIslandNotice() {
-  activeNotice.value = null
-  clearTimeout(noticeTimer)
+function noticePriority(kind: string): number {
+  if (kind === 'LEVEL_UP') return 3
+  if (kind === 'TASK_FAILED') return 2
+  return 1
 }
 
-function showIslandNotice(notice: IslandNotice) {
-  activeNotice.value = notice
+function noticeDurationMs(kind: string): number {
+  if (kind === 'LEVEL_UP') return 6500
+  if (kind === 'TASK_FAILED') return 5500
+  return 4500
+}
+
+function scheduleNoticeDismiss(duration?: number) {
   clearTimeout(noticeTimer)
+  const current = activeNotice.value
+  if (!current || islandHovered.value) return
+  const delay = duration ?? noticeDurationMs(current.kind)
   noticeTimer = window.setTimeout(() => {
-    if (activeNotice.value?.id === notice.id) activeNotice.value = null
-  }, 4500)
+    if (activeNotice.value?.id === current.id) dismissIslandNotice()
+  }, delay)
+}
+
+function setIslandHovered(hovered: boolean) {
+  islandHovered.value = hovered
+  if (hovered) {
+    clearTimeout(noticeTimer)
+  } else if (activeNotice.value) {
+    scheduleNoticeDismiss(2200)
+  }
+}
+
+function dismissIslandNotice() {
+  clearTimeout(noticeTimer)
+  if (noticeQueue.value.length) {
+    const sorted = [...noticeQueue.value].sort((a, b) => noticePriority(b.kind) - noticePriority(a.kind) || a.id - b.id)
+    const [next, ...rest] = sorted
+    noticeQueue.value = rest
+    activeNotice.value = next
+    scheduleNoticeDismiss()
+  } else {
+    activeNotice.value = null
+  }
+}
+
+function enqueueNotices(incoming: IslandNotice[]) {
+  if (!incoming.length) return
+  const seen = new Set<number>([
+    ...(activeNotice.value ? [activeNotice.value.id] : []),
+    ...noticeQueue.value.map(n => n.id),
+  ])
+  for (const item of incoming) {
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    if (!activeNotice.value) {
+      activeNotice.value = item
+      scheduleNoticeDismiss()
+    } else if (noticePriority(item.kind) > noticePriority(activeNotice.value.kind)) {
+      noticeQueue.value = [activeNotice.value, ...noticeQueue.value].slice(0, 8)
+      activeNotice.value = item
+      scheduleNoticeDismiss()
+    } else {
+      noticeQueue.value = [...noticeQueue.value, item].slice(-8)
+    }
+  }
 }
 
 function connectEvents() {
@@ -268,7 +362,7 @@ function connectEvents() {
       const payload = JSON.parse((event as MessageEvent).data) as { version: string; notices?: IslandNotice[] }
       if (payload.notices?.length) {
         recentNotices.value = [...recentNotices.value, ...payload.notices].slice(-30)
-        showIslandNotice(payload.notices[payload.notices.length - 1])
+        enqueueNotices(payload.notices)
       }
       void refreshLive()
     } catch { /* ignore */ }
@@ -290,6 +384,11 @@ async function refreshLive() {
     workspace.value = snap
     if (selectedBotId.value) {
       thread.value = await botApi.thread(selectedBotId.value)
+    }
+    if (inspectingTask.value) {
+      try {
+        inspectingTask.value = await botApi.taskDetail(inspectingTask.value.task.id)
+      } catch { /* ignore */ }
     }
     // Live-push updated data to any hot-mounted Mini Apps (open or within 5-min dock window)
     for (const mounted of openMiniApps.value) {
@@ -714,6 +813,12 @@ async function copyPreviewFile() {
   } catch { /* ignore */ }
 }
 
+function openMiniAppWithOffset() {
+  const visibleFloating = openMiniApps.value.filter(i => !i.minimized && !i.closed && !i.docked).length
+  const step = visibleFloating % 5
+  return { x: -step * 28, y: step * 24 }
+}
+
 async function openMiniApp(appId: string) {
   error.value = ''
   const existing = openMiniApps.value.find(item => item.bundle.app.id === appId)
@@ -732,11 +837,45 @@ async function openMiniApp(appId: string) {
     const bundle = await botApi.miniApp(appId)
     openMiniApps.value = [
       ...openMiniApps.value,
-      { bundle, minimized: false, closed: false, hot: true, zIndex: ++nextMiniAppZ },
+      {
+        bundle,
+        minimized: false,
+        closed: false,
+        hot: true,
+        docked: false,
+        initialOffset: openMiniAppWithOffset(),
+        zIndex: ++nextMiniAppZ,
+      },
     ]
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '打开小程序失败'
   }
+}
+
+function toggleMiniAppDock(appId: string) {
+  const target = openMiniApps.value.find(item => item.bundle.app.id === appId)
+  if (!target) return
+  if (target.docked) {
+    target.docked = false
+    target.zIndex = ++nextMiniAppZ
+    return
+  }
+  for (const item of openMiniApps.value) {
+    if (item.bundle.app.id !== appId) item.docked = false
+  }
+  target.docked = true
+  target.minimized = false
+  target.closed = false
+  target.zIndex = ++nextMiniAppZ
+}
+
+function toggleDetailPanel() {
+  if (dockedSideApp.value) {
+    dockedSideApp.value.docked = false
+    detailOpen.value = true
+    return
+  }
+  detailOpen.value = !detailOpen.value
 }
 
 function focusMiniApp(appId: string) {
@@ -874,6 +1013,25 @@ defineExpose({ openTask })
 
 watch(() => props.workspaces, () => { /* reactive prop */ })
 
+watch(
+  () => inspectingTask.value ? `${inspectingTask.value.task.id}:${inspectingTask.value.task.status}` : '',
+  val => {
+    clearInterval(taskPollTimer)
+    taskPollTimer = undefined
+    if (!val) return
+    const status = inspectingTask.value?.task.status
+    if (status === 'RUNNING' || status === 'QUEUED') {
+      taskPollTimer = window.setInterval(async () => {
+        const id = inspectingTask.value?.task.id
+        if (!id) return
+        try {
+          inspectingTask.value = await botApi.taskDetail(id)
+        } catch { /* ignore */ }
+      }, 2500)
+    }
+  },
+)
+
 onMounted(() => {
   void loadWorkspace()
   void loadMetaLists()
@@ -886,6 +1044,7 @@ onUnmounted(() => {
   eventSource?.close()
   clearTimeout(reconnectTimer)
   clearTimeout(noticeTimer)
+  clearInterval(taskPollTimer)
   detailDrawerQuery?.removeEventListener('change', syncLayoutQueries)
   compactRosterQuery?.removeEventListener('change', syncLayoutQueries)
   for (const item of openMiniApps.value) clearTimeout(item.suspendTimer)
@@ -913,6 +1072,7 @@ onUnmounted(() => {
         :selected-bot-id="selectedBotId"
         :outer-sidebar-collapsed="sidebarCollapsed"
         :width="compactRosterMode ? undefined : sidebarWidth"
+        :draft-bot-ids="draftBotIds"
         @select="selectBot"
         @create-bot="showCreateDialog = true"
         @create-section="createSection"
@@ -953,7 +1113,7 @@ onUnmounted(() => {
         :island-notice="activeNotice"
         :recent-notices="recentNotices"
         :sending="sending"
-        :detail-open="detailOpen"
+        :detail-open="detailOpen && !dockedSideApp"
         :detail-drawer-mode="detailDrawerMode"
         :compact-layout="compactRosterMode"
         :has-configured-model="hasConfiguredModel"
@@ -969,9 +1129,10 @@ onUnmounted(() => {
         @jump-to-mention="jumpToMention"
         @jump-back="jumpBack"
         @dismiss-notice="dismissIslandNotice"
+        @island-hover-change="setIslandHovered"
         @open-task="inspectTask"
         @cancel-task="cancelTask"
-        @toggle-detail="detailOpen = !detailOpen"
+        @toggle-detail="toggleDetailPanel"
         @toggle-roster="rosterDrawerOpen = !rosterDrawerOpen"
         @open-manual-task="showManualTaskDialog = true"
         @open-models="emit('openModels')"
@@ -986,6 +1147,7 @@ onUnmounted(() => {
         @approve-command="approveCommand"
         @reject-command="rejectCommand"
         @open-session="emit('openSession', $event)"
+        @draft-bots-change="draftBotIds = $event"
       />
 
       <div
@@ -994,7 +1156,39 @@ onUnmounted(() => {
         @click="detailOpen = false"
       ></div>
       <div
-        v-if="detailOpen && !detailDrawerMode"
+        v-if="dockedSideApp"
+        class="bot-col-resizer"
+        :class="{ 'is-active': resizingPane === 'dockApp' }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整右侧小程序分屏宽度"
+        title="拖动调整小程序分屏宽度"
+        @pointerdown="startPaneResize('dockApp', $event)"
+        @pointermove="onPaneResizeMove"
+        @pointerup="endPaneResize"
+        @pointercancel="endPaneResize"
+      ></div>
+      <MiniAppWindow
+        v-if="dockedSideApp"
+        :key="`dock-${dockedSideApp.bundle.app.id}`"
+        :bundle="dockedSideApp.bundle"
+        :minimized="false"
+        :docked="true"
+        :can-dock="!detailDrawerMode"
+        :dock-width="dockAppWidth"
+        :is-editing="(workspace?.bots.find(b => b.bot.id === dockedSideApp!.bundle.app.botId)?.activeTaskCount ?? 0) > 0"
+        :bot-name="workspace?.bots.find(b => b.bot.id === dockedSideApp!.bundle.app.botId)?.bot.name"
+        @toggle-dock="toggleMiniAppDock(dockedSideApp.bundle.app.id)"
+        @minimize="minimizeMiniApp(dockedSideApp.bundle.app.id)"
+        @close="closeMiniApp(dockedSideApp.bundle.app.id)"
+        @send-message="sendFromMiniApp"
+        @edit-in-chat="editMiniAppInChat"
+        @data-updated="refreshLive()"
+        @version-restored="refreshMiniAppBundle"
+        @delete-app="deleteMiniApp"
+      />
+      <div
+        v-if="detailOpen && !detailDrawerMode && !dockedSideApp"
         class="bot-col-resizer"
         :class="{ 'is-active': resizingPane === 'detail' }"
         role="separator"
@@ -1007,7 +1201,7 @@ onUnmounted(() => {
         @pointercancel="endPaneResize"
       ></div>
       <BotDetailPanel
-        v-if="detailOpen"
+        v-if="detailOpen && !dockedSideApp"
         ref="detailPanelRef"
         :class="{ 'is-drawer': detailDrawerMode }"
         :drawer-mode="detailDrawerMode"
@@ -1112,23 +1306,81 @@ onUnmounted(() => {
     </div>
 
     <div v-if="inspectingTask" class="bot-modal-scrim" @click.self="inspectingTask = null">
-      <div class="bot-modal is-wide">
-        <header>
-          <h3>后台任务：{{ inspectingTask.task.title }}</h3>
-          <button type="button" class="icon-button" @click="inspectingTask = null"><UiIcon name="close" :size="16" /></button>
+      <div class="bot-modal is-wide is-scrollable bot-task-modal">
+        <header class="bot-modal-head">
+          <div class="bot-task-modal-title">
+            <h3>{{ inspectingTask.task.title }}</h3>
+            <div class="bot-task-detail-meta">
+              <span class="bot-task-pill" :class="`st-${inspectingTask.task.status.toLowerCase()}`">{{ botTaskStatusLabel(inspectingTask.task.status) }}</span>
+              <span v-if="inspectingTask.task.modelLabel" class="bot-model-pill">{{ inspectingTask.task.modelLabel }}</span>
+              <span v-if="inspectingTask.task.statusText && (inspectingTask.task.status === 'RUNNING' || inspectingTask.task.status === 'QUEUED')" class="bot-task-stage">
+                {{ inspectingTask.task.statusText }}
+              </span>
+            </div>
+          </div>
+          <div class="bot-task-modal-head-actions">
+            <button
+              v-if="inspectingTask.task.status === 'RUNNING' || inspectingTask.task.status === 'QUEUED'"
+              type="button"
+              class="bot-ghost-btn is-danger"
+              @click="cancelTask(inspectingTask.task.id)"
+            >
+              停止任务
+            </button>
+            <button type="button" class="bot-ghost-btn" @click="emit('openSession', inspectingTask.task.sessionId); inspectingTask = null">
+              打开底层会话
+            </button>
+            <button type="button" class="icon-button" aria-label="关闭弹窗" @click="inspectingTask = null">
+              <UiIcon name="close" :size="16" />
+            </button>
+          </div>
         </header>
-        <div class="bot-task-detail-meta">
-          <span class="bot-task-pill" :class="`st-${inspectingTask.task.status.toLowerCase()}`">{{ inspectingTask.task.status }}</span>
-          <span v-if="inspectingTask.task.modelLabel">模型：{{ inspectingTask.task.modelLabel }}</span>
-          <button type="button" class="bot-ghost-btn" @click="emit('openSession', inspectingTask.task.sessionId); inspectingTask = null">
-            打开底层任务会话（查看工具/审批）
-          </button>
+
+        <div class="bot-modal-body bot-task-modal-body">
+          <div v-if="inspectingTaskApprovals.length" class="bot-inline-approvals" role="region" aria-label="待审批的后台命令">
+            <div v-for="item in inspectingTaskApprovals" :key="item.commandId" class="bot-approval-card">
+              <div class="bot-approval-head">
+                <span class="bot-approval-badge">
+                  <UiIcon name="shield" :size="13" />
+                  {{ item.status === 'REVIEWING' ? '智能审批中' : '等待命令审批' }}
+                </span>
+                <strong>{{ item.taskTitle }}</strong>
+              </div>
+              <code class="bot-approval-cmd">{{ item.commandText }}</code>
+              <p v-if="item.purpose" class="bot-approval-purpose">{{ item.purpose }}</p>
+              <div class="bot-approval-actions">
+                <button type="button" class="bot-primary-btn" @click="approveCommand(item.commandId)">批准执行</button>
+                <button type="button" class="bot-ghost-btn is-danger" @click="rejectCommand(item.commandId)">拒绝</button>
+              </div>
+            </div>
+          </div>
+
+          <details class="bot-task-instruction-box" :open="!inspectingTask.task.summary">
+            <summary class="bot-panel-label">执行指令</summary>
+            <pre class="bot-task-pre">{{ inspectingTask.task.instruction }}</pre>
+          </details>
+
+          <div v-if="inspectingRun" class="bot-task-timeline-wrap">
+            <div class="bot-panel-label">执行过程与工具调用</div>
+            <RunTimeline
+              :run="inspectingRun"
+              :revision="inspectingRevision"
+              :subagents="inspectingTask.sessionSnapshot.subagents"
+            />
+          </div>
+
+          <div v-if="inspectingTask.task.summary" class="bot-task-summary-wrap">
+            <div class="bot-panel-label">最终结论</div>
+            <div class="bot-file-md-preview bot-task-summary-md">
+              <MarkdownContent :content="inspectingTask.task.summary" />
+            </div>
+          </div>
+
+          <div v-if="inspectingTask.task.errorDetail" class="bot-task-err-box">
+            <strong>失败原因</strong>
+            <p>{{ inspectingTask.task.errorDetail }}</p>
+          </div>
         </div>
-        <div class="bot-panel-label">执行指令</div>
-        <pre class="bot-task-pre">{{ inspectingTask.task.instruction }}</pre>
-        <div v-if="inspectingTask.task.summary" class="bot-panel-label">最终结论</div>
-        <pre v-if="inspectingTask.task.summary" class="bot-task-pre">{{ inspectingTask.task.summary }}</pre>
-        <div v-if="inspectingTask.task.errorDetail" class="bot-task-err">失败原因：{{ inspectingTask.task.errorDetail }}</div>
       </div>
     </div>
 
@@ -1139,7 +1391,7 @@ onUnmounted(() => {
           <button type="button" class="icon-button" @click="previewingFile = null"><UiIcon name="close" :size="16" /></button>
         </header>
         <div class="bot-task-detail-meta">
-          <span v-if="previewingFile.sizeBytes">大小：{{ previewingFile.sizeBytes }} bytes</span>
+          <span v-if="previewingFile.sizeBytes">大小：{{ formatBytes(previewingFile.sizeBytes) }}</span>
           <span v-if="previewingFile.truncated" class="bot-fallback-pill">文件较大，仅展示前 200 KB</span>
           <button
             v-if="previewingFile.isMarkdown"
@@ -1184,15 +1436,19 @@ onUnmounted(() => {
       @close="skillFilesModal = null"
     />
 
-    <template v-for="item in openMiniApps" :key="item.bundle.app.id">
+    <template v-for="item in floatingMiniApps" :key="item.bundle.app.id">
       <MiniAppWindow
         v-if="item.hot || !item.minimized"
         :bundle="item.bundle"
         :minimized="item.minimized || item.closed"
+        :docked="false"
+        :can-dock="!detailDrawerMode"
+        :initial-offset="item.initialOffset"
         :z-index="item.zIndex"
         :is-editing="(workspace?.bots.find(b => b.bot.id === item.bundle.app.botId)?.activeTaskCount ?? 0) > 0"
         :bot-name="workspace?.bots.find(b => b.bot.id === item.bundle.app.botId)?.bot.name"
         @focus="focusMiniApp(item.bundle.app.id)"
+        @toggle-dock="toggleMiniAppDock(item.bundle.app.id)"
         @minimize="minimizeMiniApp(item.bundle.app.id)"
         @close="closeMiniApp(item.bundle.app.id)"
         @send-message="sendFromMiniApp"

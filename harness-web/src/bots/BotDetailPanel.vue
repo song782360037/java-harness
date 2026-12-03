@@ -7,6 +7,8 @@ import BotBadge from './BotBadge.vue'
 import BotSkillOfferCard from './BotSkillOfferCard.vue'
 import {
   botApi,
+  botTaskStatusLabel,
+  formatBytes,
   formatRoutineSchedule,
   miniAppIconName,
   type BotCard,
@@ -63,6 +65,10 @@ const emit = defineEmits<{
   openSession: [sessionId: string]
 }>()
 
+const BADGE_COLLAPSED_KEY = 'harness.bots.badgeCollapsed'
+const badgeCollapsed = ref(typeof window !== 'undefined' && window.localStorage.getItem(BADGE_COLLAPSED_KEY) === '1')
+const quickConfigOpen = ref(false)
+const confirmingArchive = ref(false)
 const tab = ref<'activity' | 'playbooks' | 'apps' | 'files' | 'settings'>('activity')
 const abilitySubTab = ref<'flows' | 'skills'>('flows')
 const fileFilter = ref<'all' | 'media' | 'docs'>('all')
@@ -70,6 +76,11 @@ const highlightedPlaybookId = ref('')
 const highlightedSkillKey = ref('')
 const addingFact = ref(false)
 const factForm = reactive({ scope: 'BOT' as 'USER' | 'BOT', content: '' })
+
+function toggleBadgeCollapsed() {
+  badgeCollapsed.value = !badgeCollapsed.value
+  try { window.localStorage.setItem(BADGE_COLLAPSED_KEY, badgeCollapsed.value ? '1' : '0') } catch { /* ignore */ }
+}
 
 // Native Bot Skills Panel State
 const skillFileInputRef = ref<HTMLInputElement>()
@@ -88,6 +99,16 @@ function isImagePath(path: string): boolean {
 
 const bot = computed(() => props.thread?.card.bot || null)
 const installedSkills = computed<BotSkillView[]>(() => props.thread?.skills || [])
+const totalAbilityCount = computed(() => (props.thread?.playbooks.length || 0) + installedSkills.value.length)
+
+const quickConfigSummary = computed(() => {
+  const b = bot.value
+  if (!b) return ''
+  const chatName = props.profiles.find(p => p.id === b.chatProfileId)?.displayName || '主模型'
+  const wsName = props.workspaces.find(w => w.id === b.workspaceId)?.name || '仅资料库'
+  const approvalLabel = b.approvalMode === 'SMART' ? '智能审批' : b.approvalMode === 'MANUAL' ? '手动审批' : '完全访问'
+  return `${chatName} · ${approvalLabel} · ${wsName}`
+})
 
 const filteredFiles = computed(() => {
   const files = props.thread?.files || []
@@ -271,6 +292,7 @@ watch(() => bot.value?.id, () => {
   panelOffer.value = null
   skillPanelError.value = ''
   confirmingRemoveKey.value = ''
+  confirmingArchive.value = false
   skillTargetBotId.value = bot.value?.id || ''
 })
 
@@ -408,13 +430,25 @@ function submitPlaybook() {
     aria-label="Bot 详情面板"
   >
     <div class="bot-detail-drawer-bar">
-      <strong>{{ thread.card.bot.name }} · 工牌与详情</strong>
-      <button type="button" class="icon-button" aria-label="关闭详情面板" @click="emit('close')">
-        <UiIcon name="close" :size="15" />
-      </button>
+      <strong class="bot-detail-drawer-title">{{ thread.card.bot.name }} · 工牌与详情</strong>
+      <div class="bot-detail-drawer-actions">
+        <button
+          type="button"
+          class="bot-badge-fold-btn"
+          :aria-expanded="!badgeCollapsed"
+          :title="badgeCollapsed ? '展开工牌与工位' : '收起工牌以留出更多内容空间'"
+          @click="toggleBadgeCollapsed"
+        >
+          {{ badgeCollapsed ? '展开工牌' : '收起工牌' }}
+        </button>
+        <button type="button" class="icon-button" aria-label="关闭详情面板" @click="emit('close')">
+          <UiIcon name="close" :size="15" />
+        </button>
+      </div>
     </div>
     <div class="bot-detail-scroll">
       <BotBadge
+        v-if="!badgeCollapsed"
         :card="thread.card"
         :turn-count="thread.entries.filter(e => e.kind === 'ASSISTANT').length"
         :playbook-count="thread.playbooks.length"
@@ -431,180 +465,215 @@ function submitPlaybook() {
       />
 
       <nav class="bot-detail-tabs is-five" role="tablist">
-        <button type="button" role="tab" :aria-selected="tab === 'activity'" @click="tab = 'activity'">近况</button>
-        <button type="button" role="tab" :aria-selected="tab === 'playbooks'" @click="tab = 'playbooks'">能力</button>
-        <button type="button" role="tab" :aria-selected="tab === 'apps'" @click="tab = 'apps'">小程序</button>
-        <button type="button" role="tab" :aria-selected="tab === 'files'" @click="tab = 'files'">资料库</button>
-        <button type="button" role="tab" :aria-selected="tab === 'settings'" @click="tab = 'settings'">配置</button>
+        <button type="button" role="tab" :aria-selected="tab === 'activity'" @click="tab = 'activity'">
+          <span>近况</span>
+          <span v-if="thread.card.activeTaskCount > 0" class="bot-tab-dot" title="有后台任务运行中"></span>
+        </button>
+        <button type="button" role="tab" :aria-selected="tab === 'playbooks'" @click="tab = 'playbooks'">
+          <span>能力</span>
+          <small v-if="totalAbilityCount" class="bot-tab-count">{{ totalAbilityCount }}</small>
+        </button>
+        <button type="button" role="tab" :aria-selected="tab === 'apps'" @click="tab = 'apps'">
+          <span>小程序</span>
+          <small v-if="thread.apps.length" class="bot-tab-count">{{ thread.apps.length }}</small>
+        </button>
+        <button type="button" role="tab" :aria-selected="tab === 'files'" @click="tab = 'files'">
+          <span>资料库</span>
+          <small v-if="thread.files.length" class="bot-tab-count">{{ thread.files.length }}</small>
+        </button>
+        <button type="button" role="tab" :aria-selected="tab === 'settings'" @click="tab = 'settings'">
+          <span>配置</span>
+        </button>
       </nav>
 
       <div class="bot-detail-body">
-      <section v-if="tab === 'activity'" class="bot-panel-section">
-        <div class="bot-panel-label">快捷配置（改选立即生效）</div>
-        <div class="bot-kv-list is-editable">
-          <label class="bot-kv-row">
-            <span>聊天模型</span>
-            <select
-              class="bot-kv-select"
-              :value="bot?.chatProfileId || ''"
-              @change="quickUpdateBot({ chatProfileId: ($event.target as HTMLSelectElement).value })"
-            >
-              <option value="">继承主模型</option>
-              <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.displayName }}</option>
-            </select>
-          </label>
-          <label class="bot-kv-row">
-            <span>任务模型</span>
-            <select
-              class="bot-kv-select"
-              :value="bot?.taskProfileId || ''"
-              @change="quickUpdateBot({ taskProfileId: ($event.target as HTMLSelectElement).value })"
-            >
-              <option value="">继承主模型</option>
-              <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.displayName }}</option>
-            </select>
-          </label>
-          <label class="bot-kv-row">
-            <span>审批模式</span>
-            <select
-              class="bot-kv-select"
-              :value="thread.card.bot.approvalMode"
-              @change="quickUpdateBot({ approvalMode: ($event.target as HTMLSelectElement).value as ApprovalMode })"
-            >
-              <option value="SMART">SMART（智能）</option>
-              <option value="MANUAL">MANUAL（手动）</option>
-              <option value="FULL_ACCESS">FULL_ACCESS</option>
-            </select>
-          </label>
-          <label class="bot-kv-row">
-            <span>项目工作区</span>
-            <select
-              class="bot-kv-select"
-              :value="bot?.workspaceId || ''"
-              @change="quickUpdateBot({ workspaceId: ($event.target as HTMLSelectElement).value })"
-            >
-              <option value="">仅资料库</option>
-              <option v-for="ws in workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="bot-panel-row-head">
-          <span class="bot-panel-label">例行任务（{{ thread.routines.length }}）</span>
-          <button type="button" class="bot-mini-btn" @click="startNewRoutine">+ 新建</button>
-        </div>
-
-        <form v-if="addingRoutine" class="bot-form" @submit.prevent="submitRoutine">
-          <label>名称<input v-model="routineForm.name" required maxlength="100" placeholder="例如：每日晨报整理" /></label>
-          <label>执行指令<textarea v-model="routineForm.instruction" rows="3" required placeholder="到点要做什么…"></textarea></label>
-          <label>频率
-            <select v-model="routineForm.scheduleKind">
-              <option value="DAILY">每天</option>
-              <option value="WEEKDAYS">工作日（周一至周五）</option>
-              <option value="WEEKLY">每周</option>
-              <option value="HOURLY">每小时</option>
-              <option value="CUSTOM">自定义 Cron</option>
-              <option value="MANUAL">仅手动触发</option>
-            </select>
-          </label>
-          <label v-if="['DAILY', 'WEEKDAYS', 'WEEKLY', 'HOURLY'].includes(routineForm.scheduleKind)">
-            {{ routineForm.scheduleKind === 'HOURLY' ? '时间（仅取分钟 HH:mm）' : '时间（HH:mm）' }}
-            <input v-model="routineForm.scheduleTime" placeholder="09:00" />
-          </label>
-          <label v-if="routineForm.scheduleKind === 'WEEKLY'">星期
-            <select v-model.number="routineForm.scheduleWeekday">
-              <option :value="1">周一</option><option :value="2">周二</option><option :value="3">周三</option>
-              <option :value="4">周四</option><option :value="5">周五</option><option :value="6">周六</option>
-              <option :value="0">周日</option>
-            </select>
-          </label>
-          <label v-if="routineForm.scheduleKind === 'CUSTOM'">5 段 Cron
-            <input v-model="routineForm.cron" placeholder="0 9 * * 1-5" />
-          </label>
-          <label v-if="thread.playbooks.length">按做法执行（可选）
-            <select v-model="routineForm.playbookId">
-              <option value="">不指定做法</option>
-              <option v-for="pb in thread.playbooks" :key="pb.id" :value="pb.id">{{ pb.name }}</option>
-            </select>
-          </label>
-          <div class="bot-form-actions">
-            <button type="button" @click="addingRoutine = false">取消</button>
-            <button type="submit" class="is-primary">保存例行</button>
-          </div>
-        </form>
-
-        <div v-if="!thread.routines.length && !addingRoutine" class="bot-panel-empty">
-          暂无例行任务，可在聊天里说「每天早上 9 点帮我整理简报」或点上方新建。
-        </div>
-        <div v-for="r in thread.routines" :key="r.id" class="bot-task-card">
-          <div class="bot-task-card-top">
-            <strong>{{ r.name }}</strong>
-            <span class="bot-task-pill" :class="r.enabled ? 'st-completed' : ''">{{ r.enabled ? '启用中' : '已暂停' }}</span>
-          </div>
-          <p class="bot-task-sum">{{ formatRoutineSchedule(r) }} · 下次 {{ formatNextRun(r.nextRunAt) }}</p>
-          <div class="bot-task-card-actions">
-            <button type="button" @click="emit('toggleRoutine', r.id, !r.enabled)">{{ r.enabled ? '暂停' : '启用' }}</button>
-            <button type="button" @click="emit('runRoutine', r.id)">立即跑</button>
-            <button type="button" @click="editRoutine(r)">编辑</button>
-            <button type="button" class="is-danger" @click="emit('deleteRoutine', r.id)">删除</button>
+      <section v-if="tab === 'activity'" class="bot-panel-section is-grouped">
+        <div class="bot-panel-block is-quick-cfg">
+          <button
+            type="button"
+            class="bot-quick-cfg-toggle"
+            :aria-expanded="quickConfigOpen"
+            @click="quickConfigOpen = !quickConfigOpen"
+          >
+            <div class="bot-quick-cfg-copy">
+              <span class="bot-panel-label">运行配置</span>
+              <small class="bot-quick-cfg-summary">{{ quickConfigSummary }}</small>
+            </div>
+            <UiIcon :name="quickConfigOpen ? 'down' : 'chevron'" :size="13" />
+          </button>
+          <div v-if="quickConfigOpen" class="bot-kv-list is-editable">
+            <label class="bot-kv-row">
+              <span>聊天模型</span>
+              <select
+                class="bot-kv-select"
+                :value="bot?.chatProfileId || ''"
+                @change="quickUpdateBot({ chatProfileId: ($event.target as HTMLSelectElement).value })"
+              >
+                <option value="">继承主模型</option>
+                <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.displayName }}</option>
+              </select>
+            </label>
+            <label class="bot-kv-row">
+              <span>任务模型</span>
+              <select
+                class="bot-kv-select"
+                :value="bot?.taskProfileId || ''"
+                @change="quickUpdateBot({ taskProfileId: ($event.target as HTMLSelectElement).value })"
+              >
+                <option value="">继承主模型</option>
+                <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.displayName }}</option>
+              </select>
+            </label>
+            <label class="bot-kv-row">
+              <span>审批模式</span>
+              <select
+                class="bot-kv-select"
+                :value="thread.card.bot.approvalMode"
+                @change="quickUpdateBot({ approvalMode: ($event.target as HTMLSelectElement).value as ApprovalMode })"
+              >
+                <option value="SMART">SMART（智能）</option>
+                <option value="MANUAL">MANUAL（手动）</option>
+                <option value="FULL_ACCESS">FULL_ACCESS</option>
+              </select>
+            </label>
+            <label class="bot-kv-row">
+              <span>项目工作区</span>
+              <select
+                class="bot-kv-select"
+                :value="bot?.workspaceId || ''"
+                @change="quickUpdateBot({ workspaceId: ($event.target as HTMLSelectElement).value })"
+              >
+                <option value="">仅资料库</option>
+                <option v-for="ws in workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
+              </select>
+            </label>
           </div>
         </div>
 
-        <div class="bot-panel-label">后台任务记录（{{ thread.tasks.length }}）</div>
-        <div v-if="!thread.tasks.length" class="bot-panel-empty">暂无后台任务记录</div>
-        <div v-for="task in thread.tasks" :key="task.id" class="bot-task-card">
-          <div class="bot-task-card-top">
-            <strong>{{ task.title }}</strong>
-            <span class="bot-task-pill" :class="`st-${task.status.toLowerCase()}`">{{ task.status }}</span>
+        <div class="bot-panel-block">
+          <div class="bot-panel-row-head">
+            <span class="bot-panel-label">例行任务<small v-if="thread.routines.length" class="bot-label-count">{{ thread.routines.length }}</small></span>
+            <button type="button" class="bot-mini-btn" @click="startNewRoutine">+ 新建</button>
           </div>
-          <p v-if="(task.status === 'RUNNING' || task.status === 'QUEUED') && task.statusText" class="bot-task-stage">
-            进度：{{ task.statusText }}
-          </p>
-          <p v-if="task.errorDetail" class="bot-task-err">{{ task.errorDetail }}</p>
-          <p v-else-if="task.summary" class="bot-task-sum">{{ task.summary.slice(0, 120) }}</p>
-          <div class="bot-task-card-actions">
-            <button type="button" @click="emit('openTask', task.id)">查看详情</button>
-            <button type="button" @click="emit('openSession', task.sessionId)">审批/会话</button>
-            <button v-if="task.status === 'RUNNING' || task.status === 'QUEUED'" type="button" class="is-danger" @click="emit('cancelTask', task.id)">停止</button>
+
+          <form v-if="addingRoutine" class="bot-form" @submit.prevent="submitRoutine">
+            <label>名称<input v-model="routineForm.name" required maxlength="100" placeholder="例如：每日晨报整理" /></label>
+            <label>执行指令<textarea v-model="routineForm.instruction" rows="3" required placeholder="到点要做什么…"></textarea></label>
+            <label>频率
+              <select v-model="routineForm.scheduleKind">
+                <option value="DAILY">每天</option>
+                <option value="WEEKDAYS">工作日（周一至周五）</option>
+                <option value="WEEKLY">每周</option>
+                <option value="HOURLY">每小时</option>
+                <option value="CUSTOM">自定义 Cron</option>
+                <option value="MANUAL">仅手动触发</option>
+              </select>
+            </label>
+            <label v-if="['DAILY', 'WEEKDAYS', 'WEEKLY', 'HOURLY'].includes(routineForm.scheduleKind)">
+              {{ routineForm.scheduleKind === 'HOURLY' ? '时间（仅取分钟 HH:mm）' : '时间（HH:mm）' }}
+              <input v-model="routineForm.scheduleTime" placeholder="09:00" />
+            </label>
+            <label v-if="routineForm.scheduleKind === 'WEEKLY'">星期
+              <select v-model.number="routineForm.scheduleWeekday">
+                <option :value="1">周一</option><option :value="2">周二</option><option :value="3">周三</option>
+                <option :value="4">周四</option><option :value="5">周五</option><option :value="6">周六</option>
+                <option :value="0">周日</option>
+              </select>
+            </label>
+            <label v-if="routineForm.scheduleKind === 'CUSTOM'">5 段 Cron
+              <input v-model="routineForm.cron" placeholder="0 9 * * 1-5" />
+            </label>
+            <label v-if="thread.playbooks.length">按做法执行（可选）
+              <select v-model="routineForm.playbookId">
+                <option value="">不指定做法</option>
+                <option v-for="pb in thread.playbooks" :key="pb.id" :value="pb.id">{{ pb.name }}</option>
+              </select>
+            </label>
+            <div class="bot-form-actions">
+              <button type="button" @click="addingRoutine = false">取消</button>
+              <button type="submit" class="is-primary">保存例行</button>
+            </div>
+          </form>
+
+          <div v-if="!thread.routines.length && !addingRoutine" class="bot-panel-empty">
+            暂无例行任务，可在聊天里说「每天早上 9 点帮我整理简报」或点上方新建。
+          </div>
+          <div v-for="r in thread.routines" :key="r.id" class="bot-task-card">
+            <div class="bot-task-card-top">
+              <strong>{{ r.name }}</strong>
+              <span class="bot-task-pill" :class="r.enabled ? 'st-completed' : ''">{{ r.enabled ? '启用中' : '已暂停' }}</span>
+            </div>
+            <p class="bot-task-sum">{{ formatRoutineSchedule(r) }} · 下次 {{ formatNextRun(r.nextRunAt) }}</p>
+            <div class="bot-task-card-actions">
+              <button type="button" class="is-primary-ghost" @click="emit('runRoutine', r.id)">立即跑</button>
+              <button type="button" @click="emit('toggleRoutine', r.id, !r.enabled)">{{ r.enabled ? '暂停' : '启用' }}</button>
+              <button type="button" @click="editRoutine(r)">编辑</button>
+              <button type="button" class="is-danger" @click="emit('deleteRoutine', r.id)">删除</button>
+            </div>
           </div>
         </div>
 
-        <div class="bot-panel-row-head">
-          <span class="bot-panel-label">长期记忆（专属 {{ thread.botFacts.length }} · 共享 {{ thread.userFacts.length }}）</span>
-          <button type="button" class="bot-mini-btn" @click="addingFact = !addingFact">+ 记住</button>
-        </div>
-        <form v-if="addingFact" class="bot-form" @submit.prevent="submitFact">
-          <label>范围
-            <select v-model="factForm.scope">
-              <option value="BOT">仅当前 Bot 专属</option>
-              <option value="USER">关于我（全团队共享）</option>
-            </select>
-          </label>
-          <label>记忆内容<textarea v-model="factForm.content" rows="2" required maxlength="500" placeholder="例如：周报用表格输出，优先标明风险项…"></textarea></label>
-          <div class="bot-form-actions">
-            <button type="button" @click="addingFact = false">取消</button>
-            <button type="submit" class="is-primary">保存记忆</button>
+        <div class="bot-panel-block">
+          <div class="bot-panel-row-head">
+            <span class="bot-panel-label">后台任务记录<small v-if="thread.tasks.length" class="bot-label-count">{{ thread.tasks.length }}</small></span>
           </div>
-        </form>
-        <div v-if="!thread.botFacts.length && !thread.userFacts.length && !addingFact" class="bot-panel-empty">
-          暂无长期记忆；在聊天里说「记住…」，Bot 会自动沉淀到这里。
-        </div>
-        <div v-if="thread.botFacts.length" class="bot-facts-group">
-          <small class="bot-facts-sub">Bot 专属记忆</small>
-          <div v-for="fact in thread.botFacts" :key="fact.id" class="bot-fact-row">
-            <span>{{ fact.content }}</span>
-            <button type="button" class="icon-button" title="遗忘此记忆" @click="emit('deleteFact', fact.id)">
-              <UiIcon name="close" :size="12" />
-            </button>
+          <div v-if="!thread.tasks.length" class="bot-panel-empty">暂无后台任务记录</div>
+          <div v-for="task in thread.tasks" :key="task.id" class="bot-task-card">
+            <div class="bot-task-card-top">
+              <strong>{{ task.title }}</strong>
+              <span class="bot-task-pill" :class="`st-${task.status.toLowerCase()}`">{{ botTaskStatusLabel(task.status) }}</span>
+            </div>
+            <p v-if="(task.status === 'RUNNING' || task.status === 'QUEUED') && task.statusText" class="bot-task-stage">
+              进度：{{ task.statusText }}
+            </p>
+            <p v-if="task.errorDetail" class="bot-task-err is-clamped">{{ task.errorDetail }}</p>
+            <p v-else-if="task.summary" class="bot-task-sum is-clamped">{{ task.summary }}</p>
+            <div class="bot-task-card-actions">
+              <button type="button" class="is-primary-ghost" @click="emit('openTask', task.id)">查看详情</button>
+              <button type="button" @click="emit('openSession', task.sessionId)">审批/会话</button>
+              <button v-if="task.status === 'RUNNING' || task.status === 'QUEUED'" type="button" class="is-danger" @click="emit('cancelTask', task.id)">停止</button>
+            </div>
           </div>
         </div>
-        <div v-if="thread.userFacts.length" class="bot-facts-group">
-          <small class="bot-facts-sub">关于用户（全团队共享）</small>
-          <div v-for="fact in thread.userFacts" :key="fact.id" class="bot-fact-row is-shared">
-            <span>{{ fact.content }}</span>
-            <button type="button" class="icon-button" title="遗忘此共享记忆" @click="emit('deleteFact', fact.id)">
-              <UiIcon name="close" :size="12" />
-            </button>
+
+        <div class="bot-panel-block">
+          <div class="bot-panel-row-head">
+            <span class="bot-panel-label">长期记忆<small v-if="thread.botFacts.length + thread.userFacts.length" class="bot-label-count">{{ thread.botFacts.length + thread.userFacts.length }}</small></span>
+            <button type="button" class="bot-mini-btn" @click="addingFact = !addingFact">+ 记住</button>
+          </div>
+          <form v-if="addingFact" class="bot-form" @submit.prevent="submitFact">
+            <label>范围
+              <select v-model="factForm.scope">
+                <option value="BOT">仅当前 Bot 专属</option>
+                <option value="USER">关于我（全团队共享）</option>
+              </select>
+            </label>
+            <label>记忆内容<textarea v-model="factForm.content" rows="2" required maxlength="500" placeholder="例如：周报用表格输出，优先标明风险项…"></textarea></label>
+            <div class="bot-form-actions">
+              <button type="button" @click="addingFact = false">取消</button>
+              <button type="submit" class="is-primary">保存记忆</button>
+            </div>
+          </form>
+          <div v-if="!thread.botFacts.length && !thread.userFacts.length && !addingFact" class="bot-panel-empty">
+            暂无长期记忆；在聊天里说「记住…」，Bot 会自动沉淀到这里。
+          </div>
+          <div v-if="thread.botFacts.length" class="bot-facts-group">
+            <small class="bot-facts-sub">Bot 专属记忆（{{ thread.botFacts.length }}）</small>
+            <div v-for="fact in thread.botFacts" :key="fact.id" class="bot-fact-row">
+              <span>{{ fact.content }}</span>
+              <button type="button" class="icon-button" title="遗忘此记忆" @click="emit('deleteFact', fact.id)">
+                <UiIcon name="close" :size="12" />
+              </button>
+            </div>
+          </div>
+          <div v-if="thread.userFacts.length" class="bot-facts-group">
+            <small class="bot-facts-sub">关于用户 · 全团队共享（{{ thread.userFacts.length }}）</small>
+            <div v-for="fact in thread.userFacts" :key="fact.id" class="bot-fact-row is-shared">
+              <span>{{ fact.content }}</span>
+              <button type="button" class="icon-button" title="遗忘此共享记忆" @click="emit('deleteFact', fact.id)">
+                <UiIcon name="close" :size="12" />
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -865,9 +934,9 @@ function submitPlaybook() {
             loading="lazy"
           />
           <UiIcon v-else name="file" :size="15" />
-          <div>
+          <div class="bot-file-copy">
             <strong>{{ file.relativePath }}</strong>
-            <small>{{ file.sizeBytes }} bytes · 点击预览</small>
+            <small>{{ formatBytes(file.sizeBytes) }} · 点击预览</small>
           </div>
         </button>
       </section>
@@ -930,8 +999,8 @@ function submitPlaybook() {
             v-if="!thread.card.bot.main"
             type="button"
             class="is-danger"
-            @click="emit('archiveBot', thread.card.bot.id)"
-          >归档移除</button>
+            @click="confirmingArchive ? (confirmingArchive = false, emit('archiveBot', thread.card.bot.id)) : confirmingArchive = true"
+          >{{ confirmingArchive ? '再点确认归档' : '归档移除' }}</button>
           <button type="submit" class="is-primary">保存配置</button>
         </div>
       </form>

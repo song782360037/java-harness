@@ -2,7 +2,14 @@
 import { ref } from 'vue'
 import UiIcon from '../UiIcon.vue'
 import BotLookAvatar from './BotLookAvatar.vue'
-import { buildBotAvatarSvg, renderBotMarkdownContent, type BotCard, type BotEntry } from './api'
+import {
+  parseOutfitJson,
+  renderBotAvatarInner,
+  renderBotMarkdownContent,
+  renderOutfitOverlays,
+  type BotCard,
+  type BotEntry,
+} from './api'
 
 const props = defineProps<{
   card: BotCard
@@ -42,9 +49,24 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
   return lines
 }
 
-async function loadAvatarImage(): Promise<HTMLImageElement | null> {
+async function loadAvatarImage(): Promise<{ img: HTMLImageElement; isPhoto: boolean } | null> {
+  if (props.card.avatarUrl) {
+    try {
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve()
+        img.onerror = () => reject(new Error('photo avatar load failed'))
+        img.src = props.card.avatarUrl
+      })
+      return { img, isPhoto: true }
+    } catch { /* fall back to vector avatar */ }
+  }
   try {
-    const svg = buildBotAvatarSvg(props.card.bot.shape, props.card.bot.color)
+    const outfit = parseOutfitJson(props.card.bot.outfitJson)
+    const inner = renderBotAvatarInner(props.card.bot.shape, props.card.bot.color)
+      + renderOutfitOverlays(props.card.bot.shape, outfit)
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${inner}</svg>`
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     try {
@@ -54,7 +76,7 @@ async function loadAvatarImage(): Promise<HTMLImageElement | null> {
         img.onerror = () => reject(new Error('avatar load failed'))
         img.src = url
       })
-      return img
+      return { img, isPhoto: false }
     } finally {
       URL.revokeObjectURL(url)
     }
@@ -93,14 +115,23 @@ async function buildCanvas(): Promise<HTMLCanvasElement> {
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, width, totalHeight)
 
-  const avatarImg = await loadAvatarImage()
-  const titleX = avatarImg ? padding + 50 : padding
-  if (avatarImg) {
+  const avatarLoaded = await loadAvatarImage()
+  const titleX = avatarLoaded ? padding + 50 : padding
+  if (avatarLoaded) {
     ctx.fillStyle = 'rgba(255,255,255,0.92)'
     ctx.beginPath()
     ctx.arc(padding + 20, 52, 21, 0, Math.PI * 2)
     ctx.fill()
-    ctx.drawImage(avatarImg, padding + 1, 33, 38, 38)
+    if (avatarLoaded.isPhoto) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(padding + 20, 52, 19, 0, Math.PI * 2)
+      ctx.clip()
+      ctx.drawImage(avatarLoaded.img, padding + 1, 33, 38, 38)
+      ctx.restore()
+    } else {
+      ctx.drawImage(avatarLoaded.img, padding + 1, 33, 38, 38)
+    }
   }
 
   ctx.fillStyle = headText
@@ -185,7 +216,13 @@ async function copyImage() {
         :style="style === 'brand' ? { background: card.bot.color } : undefined"
       >
         <div class="bot-share-head">
-          <BotLookAvatar :shape="card.bot.shape" :color="card.bot.color" :size="30" />
+          <BotLookAvatar
+            :shape="card.bot.shape"
+            :color="card.bot.color"
+            :avatar-url="card.avatarUrl"
+            :outfit-json="card.bot.outfitJson"
+            :size="30"
+          />
           <div>
             <strong>{{ card.bot.name }} · Lv.{{ card.experience.level }}</strong>
             <small>{{ card.bot.roleSummary || 'Java Harness Bot' }}</small>

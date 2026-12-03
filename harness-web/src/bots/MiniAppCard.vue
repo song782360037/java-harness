@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import UiIcon from '../UiIcon.vue'
 import { botApi, miniAppIconName, type BotMiniApp, type BotMiniAppBundle } from './api'
 
@@ -23,8 +23,11 @@ const emit = defineEmits<{
   open: [appId: string]
 }>()
 
+const cardRef = ref<HTMLElement>()
+const inView = ref(typeof IntersectionObserver === 'undefined')
 const bundle = ref<BotMiniAppBundle | null>(null)
 const failed = ref(false)
+let observer: IntersectionObserver | null = null
 
 const displayName = computed(() => props.app?.name || bundle.value?.app.name || props.fallbackName)
 const version = computed(() => props.app?.version || bundle.value?.app.version || 1)
@@ -36,6 +39,7 @@ const changeLabel = computed(() => {
 })
 
 async function loadThumb() {
+  if (!inView.value) return
   failed.value = false
   const cacheKey = `${props.appId}:${props.app?.updatedAt || ''}`
   const cached = thumbBundleCache.get(cacheKey)
@@ -55,12 +59,35 @@ async function loadThumb() {
   }
 }
 
-onMounted(() => { void loadThumb() })
+onMounted(() => {
+  if (typeof IntersectionObserver !== 'undefined' && cardRef.value) {
+    observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          inView.value = true
+          observer?.disconnect()
+          observer = null
+          void loadThumb()
+        }
+      },
+      { rootMargin: '180px' },
+    )
+    observer.observe(cardRef.value)
+  } else {
+    void loadThumb()
+  }
+})
+
+onUnmounted(() => {
+  observer?.disconnect()
+  observer = null
+})
+
 watch(() => [props.appId, props.app?.updatedAt], () => { void loadThumb() })
 </script>
 
 <template>
-  <button type="button" class="miniapp-chat-card" @click="emit('open', appId)">
+  <button ref="cardRef" type="button" class="miniapp-chat-card" @click="emit('open', appId)">
     <div class="miniapp-chat-card-head">
       <span class="miniapp-tile-dot" :style="{ background: accentColor }">
         <UiIcon :name="iconName" :size="11" />

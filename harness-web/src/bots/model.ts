@@ -19,6 +19,28 @@ export function botStatusLabel(status: BotStatus): string {
   }
 }
 
+export function botTaskStatusLabel(status: string | null | undefined): string {
+  switch ((status || '').toUpperCase()) {
+    case 'QUEUED': return '排队中'
+    case 'RUNNING': return '执行中'
+    case 'COMPLETED': return '已完成'
+    case 'FAILED': return '未跑成'
+    case 'CANCELLED': return '已停止'
+    case 'INTERRUPTED': return '已中断'
+    default: return status || ''
+  }
+}
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return ''
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb >= 10 ? Math.round(kb) : kb.toFixed(1)} KB`
+  const mb = kb / 1024
+  if (mb < 1024) return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`
+  return `${(mb / 1024).toFixed(2)} GB`
+}
+
 export function botTierLabel(tier: BotExperience['tier']): string {
   switch (tier) {
     case 'MASTER': return '满级大师'

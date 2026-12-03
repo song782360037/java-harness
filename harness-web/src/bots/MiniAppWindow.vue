@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { resolvedColorScheme } from '../theme'
 import UiIcon from '../UiIcon.vue'
 import { botApi, miniAppIconName, type BotMiniAppBundle } from './api'
 
 const props = defineProps<{
   bundle: BotMiniAppBundle
   minimized: boolean
+  docked?: boolean
+  canDock?: boolean
+  dockWidth?: number
+  initialOffset?: { x: number; y: number }
   isEditing?: boolean
   botName?: string
   zIndex?: number
@@ -15,6 +20,7 @@ const emit = defineEmits<{
   minimize: []
   close: []
   focus: []
+  toggleDock: []
   sendMessage: [botId: string, text: string, appId: string]
   editInChat: [appId: string]
   dataUpdated: [appId: string]
@@ -41,12 +47,13 @@ const versions = computed(() => {
   return [...list].sort((a, b) => b.version - a.version)
 })
 
-// Dragging state (non-modal floating window)
-const pos = ref({ x: 0, y: 0 })
+// Dragging state (non-modal floating window, with cascade offset support)
+const pos = ref({ x: props.initialOffset?.x ?? 0, y: props.initialOffset?.y ?? 0 })
 const dragging = ref(false)
 let dragStart = { pointerX: 0, pointerY: 0, origX: 0, origY: 0 }
 
 function onHeaderPointerDown(event: PointerEvent) {
+  if (props.docked) return
   if ((event.target as HTMLElement)?.closest('button')) return
   emit('focus')
   dragging.value = true
@@ -92,6 +99,17 @@ watch(() => props.bundle.app.version, () => {
 function pushDataToFrame(data: unknown) {
   iframeRef.value?.contentWindow?.postMessage({ source: 'harness-host', type: 'data', data }, '*')
 }
+
+function pushThemeToFrame() {
+  iframeRef.value?.contentWindow?.postMessage({ source: 'harness-host', type: 'theme', scheme: resolvedColorScheme.value }, '*')
+}
+
+function onFrameLoad() {
+  pushDataToFrame(latestData.value)
+  pushThemeToFrame()
+}
+
+watch(resolvedColorScheme, () => { pushThemeToFrame() })
 
 async function selectVersion(version: number) {
   sheet.value = null
@@ -199,17 +217,19 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
 <template>
   <div
     v-show="!minimized"
-    class="miniapp-floating-wrap"
-    :class="{ 'is-wide': wide, 'is-dragging': dragging }"
-    :style="{ transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`, zIndex: zIndex || 60 }"
-    role="dialog"
+    :class="docked ? 'miniapp-docked-wrap' : ['miniapp-floating-wrap', { 'is-wide': wide, 'is-dragging': dragging }]"
+    :style="docked
+      ? (dockWidth ? { width: `${dockWidth}px`, flexBasis: `${dockWidth}px` } : undefined)
+      : { transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`, zIndex: zIndex || 60 }"
+    :role="docked ? 'region' : 'dialog'"
     :aria-label="bundle.app.name"
-    @pointerdown="emit('focus')"
+    @pointerdown="!docked && emit('focus')"
   >
-    <div class="miniapp-window" :class="{ 'is-wide': wide }">
+    <div class="miniapp-window" :class="{ 'is-wide': !docked && wide, 'is-docked': docked }">
       <header
-        class="miniapp-header is-draggable"
-        title="按住拖动窗口"
+        class="miniapp-header"
+        :class="{ 'is-draggable': !docked }"
+        :title="docked ? '已吸附右侧分屏' : '按住拖动窗口'"
         @pointerdown="onHeaderPointerDown"
         @pointermove="onHeaderPointerMove"
         @pointerup="onHeaderPointerUp"
@@ -228,7 +248,16 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
           <button type="button" title="更多操作与历史版本" @click="sheet = sheet === 'menu' ? null : 'menu'">
             <UiIcon name="more" :size="13" />
           </button>
-          <button type="button" :title="wide ? '切回竖屏' : '切换宽屏看板'" @click="wide = !wide">
+          <button
+            v-if="canDock"
+            type="button"
+            :class="{ 'is-active': docked }"
+            :title="docked ? '弹出为自由浮窗' : '吸附到聊天右侧分屏（不遮挡对话）'"
+            @click="sheet = null; emit('toggleDock')"
+          >
+            <UiIcon :name="docked ? 'scan' : 'panel'" :size="13" />
+          </button>
+          <button v-if="!docked" type="button" :title="wide ? '切回竖屏' : '切换宽屏看板'" @click="wide = !wide">
             <UiIcon :name="wide ? 'panel' : 'scan'" :size="13" />
           </button>
           <button type="button" title="收起到浮窗" @click="sheet = null; emit('minimize')">
@@ -258,7 +287,7 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
           referrerpolicy="no-referrer"
           :title="bundle.app.name"
           :srcdoc="activeBundle.html"
-          @load="pushDataToFrame(latestData)"
+          @load="onFrameLoad"
         ></iframe>
 
         <!-- Runtime JS Error Banner -->

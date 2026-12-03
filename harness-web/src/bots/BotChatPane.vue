@@ -76,6 +76,8 @@ const emit = defineEmits<{
   approveCommand: [commandId: string]
   rejectCommand: [commandId: string]
   openSession: [sessionId: string]
+  draftBotsChange: [botIds: string[]]
+  islandHoverChange: [hovered: boolean]
 }>()
 
 const draftByBot = ref<Record<string, ComposerDraftState>>({})
@@ -137,12 +139,27 @@ const mentionCandidates = computed(() => {
     .slice(0, 6)
 })
 
+function emitDraftBots() {
+  const ids = Object.entries(draftByBot.value)
+    .filter(([, state]) => state.text.trim().length > 0 || state.attachments.length > 0)
+    .map(([id]) => id)
+  emit('draftBotsChange', ids)
+}
+
 function saveCurrentDraft(botId: string) {
   draftByBot.value[botId] = {
     text: draft.value,
     attachments: [...pendingAttachments.value],
     quote: quoting.value,
   }
+  emitDraftBots()
+}
+
+function syncComposerHeight() {
+  const el = inputRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(168, Math.max(40, el.scrollHeight))}px`
 }
 
 watch(() => props.thread?.card.bot.id, (nextId, prevId) => {
@@ -157,12 +174,14 @@ watch(() => props.thread?.card.bot.id, (nextId, prevId) => {
   confirmingDeleteSeqs.value = null
   closeChatSearch()
   autoScroll.value = true
+  void nextTick(syncComposerHeight)
   void scrollToBottom(true)
 })
 
 watch([draft, pendingAttachments, quoting], () => {
   const id = props.thread?.card.bot.id
   if (id) saveCurrentDraft(id)
+  void nextTick(syncComposerHeight)
 }, { deep: true })
 
 function parseSkillOffer(raw: string): BotSkillOffer | null {
@@ -469,7 +488,9 @@ function submit() {
   pendingAttachments.value = []
   if (props.thread?.card.bot.id) {
     draftByBot.value[props.thread.card.bot.id] = { text: '', attachments: [], quote: null }
+    emitDraftBots()
   }
+  void nextTick(syncComposerHeight)
   uploadError.value = ''
   autoScroll.value = true
   emit('send', { content, quoteSeq, attachmentIds, viewingMiniAppId })
@@ -558,16 +579,27 @@ function triggerStarter(card: StarterCard) {
   }
 }
 
+function onPaneKeydown(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    if (!searchOpen.value) toggleChatSearch()
+    else void nextTick(() => { searchInputRef.value?.focus(); searchInputRef.value?.select() })
+  }
+}
+
 onMounted(() => {
   tickTimer = window.setInterval(() => {
     if (activeTasks.value.length > 0) nowMs.value = Date.now()
   }, 1000)
+  window.addEventListener('keydown', onPaneKeydown)
+  void nextTick(syncComposerHeight)
 })
 
 onUnmounted(() => {
   clearInterval(tickTimer)
   clearTimeout(searchTimer)
   clearTimeout(highlightTimer)
+  window.removeEventListener('keydown', onPaneKeydown)
 })
 </script>
 
@@ -632,6 +664,7 @@ onUnmounted(() => {
         @cancel-task="emit('cancelTask', $event)"
         @select-bot="emit('selectBot', $event)"
         @dismiss-notice="emit('dismissNotice')"
+        @hover-change="emit('islandHoverChange', $event)"
       />
       <div class="bot-chat-header-right">
         <button
@@ -698,6 +731,7 @@ onUnmounted(() => {
     </div>
 
     <div ref="timelineRef" class="bot-timeline" @scroll="onTimelineScroll">
+      <div class="bot-timeline-inner">
       <div v-if="!thread" class="bot-empty-thread">
         <template v-if="loadError">
           <UiIcon name="warning" :size="24" />
@@ -768,29 +802,37 @@ onUnmounted(() => {
               :checked="selectedSeqs.includes(entry.seq)"
               @click.stop="toggleSelected(entry.seq)"
             />
-            <div v-if="entry.kind === 'USER'" class="bot-user-bubble">
-              <div v-if="entry.quoteSeq && entry.quotePreview" class="bot-quote-ref">
-                <span>回复 #{{ entry.quoteSeq }}</span>
-                <p>{{ entry.quotePreview }}</p>
+            <div v-if="entry.kind === 'USER'" class="bot-user-col">
+              <div class="bot-user-bubble">
+                <button
+                  v-if="entry.quoteSeq && entry.quotePreview"
+                  type="button"
+                  class="bot-quote-ref is-clickable"
+                  title="点击定位到被引用的消息"
+                  @click.stop="scrollToEntrySeq(entry.quoteSeq)"
+                >
+                  <span>回复 #{{ entry.quoteSeq }}</span>
+                  <p>{{ entry.quotePreview }}</p>
+                </button>
+                <div v-if="parseAttachments(entry.attachmentsJson).length" class="bot-sent-attachments">
+                  <template v-for="att in parseAttachments(entry.attachmentsJson)" :key="att.id">
+                    <button
+                      v-if="isImageMediaType(att.mediaType)"
+                      type="button"
+                      class="bot-att-image-btn"
+                      @click.stop="lightbox = { url: botApi.attachmentUrl(att.id), name: att.name }"
+                    >
+                      <img :src="botApi.attachmentUrl(att.id)" :alt="att.name" loading="lazy" />
+                    </button>
+                    <span v-else class="bot-att-file-pill" :title="att.libraryPath ? `资料库路径：${att.libraryPath}` : att.name">
+                      <UiIcon name="file" :size="13" />
+                      <span>{{ att.name }}</span>
+                    </span>
+                  </template>
+                </div>
+                <p v-if="entry.content" class="bot-user-text">{{ entry.content }}</p>
               </div>
-              <div v-if="parseAttachments(entry.attachmentsJson).length" class="bot-sent-attachments">
-                <template v-for="att in parseAttachments(entry.attachmentsJson)" :key="att.id">
-                  <button
-                    v-if="isImageMediaType(att.mediaType)"
-                    type="button"
-                    class="bot-att-image-btn"
-                    @click.stop="lightbox = { url: botApi.attachmentUrl(att.id), name: att.name }"
-                  >
-                    <img :src="botApi.attachmentUrl(att.id)" :alt="att.name" loading="lazy" />
-                  </button>
-                  <span v-else class="bot-att-file-pill" :title="att.libraryPath ? `资料库路径：${att.libraryPath}` : att.name">
-                    <UiIcon name="file" :size="13" />
-                    <span>{{ att.name }}</span>
-                  </span>
-                </template>
-              </div>
-              <p v-if="entry.content" class="bot-user-text">{{ entry.content }}</p>
-              <div v-if="!selecting" class="bot-msg-meta is-hoverable">
+              <div v-if="!selecting" class="bot-msg-meta is-hoverable is-user-meta">
                 <small>{{ formatTime(entry.createdAt) }}</small>
                 <button type="button" class="bot-msg-action" @click="copyEntry(entry)">
                   {{ copiedEntryId === entry.id ? '已复制' : '复制' }}
@@ -835,38 +877,40 @@ onUnmounted(() => {
                 :outfit-json="thread.card.bot.outfitJson"
                 :size="30"
               />
-              <div class="bot-assistant-body" :class="{ 'is-task-result': entry.kind === 'TASK_RESULT' }">
-                <div class="bot-assistant-head">
-                  <strong>{{ entry.kind === 'TASK_RESULT' ? '后台任务汇报' : thread.card.bot.name }}</strong>
-                  <span v-if="entry.modelLabel" class="bot-model-pill">{{ entry.modelLabel }}</span>
-                  <span v-if="entry.fallbackFrom" class="bot-fallback-pill" :title="`原模型 ${entry.fallbackFrom} 不可用，已回退`">
-                    回退自 {{ entry.fallbackFrom }}
-                  </span>
-                  <small>{{ formatTime(entry.createdAt) }}</small>
-                </div>
-                <BotMarkdownContent
-                  :content="entry.content"
-                  :bot-id="thread.card.bot.id"
-                  :bots="allBots"
-                  :playbooks="thread.playbooks"
-                  :apps="thread.apps"
-                  :raw-file-url="botApi.rawFileUrl"
-                  @open-bot="emit('jumpToMention', $event, timelineRef?.scrollTop ?? 0)"
-                  @open-flow="emit('openPlaybook', $event)"
-                  @open-skill="emit('openSkill', $event)"
-                  @open-app="emit('openApp', $event)"
-                  @open-file="emit('openFile', thread.card.bot.id, $event)"
-                  @open-image="(url, name) => lightbox = { url, name }"
-                />
-                <div v-if="extractBotApps(entry.content).length" class="bot-app-cards is-thumbs">
-                  <MiniAppCard
-                    v-for="appRef in extractBotApps(entry.content).slice(0, 2)"
-                    :key="appRef.appId"
-                    :app-id="appRef.appId"
-                    :fallback-name="appRef.name"
-                    :app="thread.apps.find(a => a.id === appRef.appId) || null"
-                    @open="emit('openApp', $event)"
+              <div class="bot-assistant-col">
+                <div class="bot-assistant-body" :class="{ 'is-task-result': entry.kind === 'TASK_RESULT' }">
+                  <div class="bot-assistant-head">
+                    <strong>{{ entry.kind === 'TASK_RESULT' ? '后台任务汇报' : thread.card.bot.name }}</strong>
+                    <span v-if="entry.modelLabel" class="bot-model-pill">{{ entry.modelLabel }}</span>
+                    <span v-if="entry.fallbackFrom" class="bot-fallback-pill" :title="`原模型 ${entry.fallbackFrom} 不可用，已回退`">
+                      回退自 {{ entry.fallbackFrom }}
+                    </span>
+                    <small>{{ formatTime(entry.createdAt) }}</small>
+                  </div>
+                  <BotMarkdownContent
+                    :content="entry.content"
+                    :bot-id="thread.card.bot.id"
+                    :bots="allBots"
+                    :playbooks="thread.playbooks"
+                    :apps="thread.apps"
+                    :raw-file-url="botApi.rawFileUrl"
+                    @open-bot="emit('jumpToMention', $event, timelineRef?.scrollTop ?? 0)"
+                    @open-flow="emit('openPlaybook', $event)"
+                    @open-skill="emit('openSkill', $event)"
+                    @open-app="emit('openApp', $event)"
+                    @open-file="emit('openFile', thread.card.bot.id, $event)"
+                    @open-image="(url, name) => lightbox = { url, name }"
                   />
+                  <div v-if="extractBotApps(entry.content).length" class="bot-app-cards is-thumbs">
+                    <MiniAppCard
+                      v-for="appRef in extractBotApps(entry.content).slice(0, 2)"
+                      :key="appRef.appId"
+                      :app-id="appRef.appId"
+                      :fallback-name="appRef.name"
+                      :app="thread.apps.find(a => a.id === appRef.appId) || null"
+                      @open="emit('openApp', $event)"
+                    />
+                  </div>
                 </div>
                 <div
                   v-if="!selecting && entry.seq === lastEntrySeq && parseSuggestions(entry.suggestionsJson).length"
@@ -957,9 +1001,11 @@ onUnmounted(() => {
           </div>
         </div>
       </template>
+      </div>
     </div>
 
     <div class="bot-composer-wrap">
+      <div class="bot-composer-inner">
       <button
         v-if="!autoScroll && thread && thread.entries.length > 0"
         type="button"
@@ -1085,8 +1131,9 @@ onUnmounted(() => {
         <textarea
           ref="inputRef"
           v-model="draft"
-          rows="2"
-          :placeholder="isReplying ? '正在回复中，输入内容即可排队发送；清空输入框可点击停止…' : '给 Bot 发消息，支持粘贴/拖入图片和文件，输入 @ 提及成员（Enter 发送）'"
+          rows="1"
+          :placeholder="isReplying ? '正在回复中，输入内容即可排队发送；清空输入框可点击停止…' : '给 Bot 发消息，支持粘贴/拖入图片和文件，输入 @ 提及成员（Enter 发送，Shift+Enter 换行）'"
+          @input="syncComposerHeight"
           @keydown="onKeydown"
           @paste="onPaste"
         ></textarea>
@@ -1131,6 +1178,7 @@ onUnmounted(() => {
           </button>
         </div>
       </form>
+      </div>
     </div>
 
     <div v-if="lightbox" class="bot-modal-scrim" @click.self="lightbox = null">

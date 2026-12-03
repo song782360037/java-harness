@@ -3,12 +3,14 @@ import test from 'node:test'
 import {
   activeMentionQuery,
   botStatusLabel,
+  botTaskStatusLabel,
   botTierLabel,
   deskIdleActivity,
   extractBotApps,
   extractBotFlows,
   extractBotMentions,
   extractBotSkills,
+  formatBytes,
   formatElapsed,
   formatRoutineSchedule,
   formatTimeDivider,
@@ -58,6 +60,16 @@ test('activeMentionQuery triggers at word boundary and ignores email addresses',
 test('status, tier and task source labels cover bot workbench values', () => {
   assert.equal(botStatusLabel('WORKING'), '后台干活中')
   assert.equal(botStatusLabel('FAILED'), '任务失败')
+  assert.equal(botTaskStatusLabel('RUNNING'), '执行中')
+  assert.equal(botTaskStatusLabel('COMPLETED'), '已完成')
+  assert.equal(botTaskStatusLabel('QUEUED'), '排队中')
+  assert.equal(botTaskStatusLabel('FAILED'), '未跑成')
+  assert.equal(botTaskStatusLabel('CANCELLED'), '已停止')
+  assert.equal(botTaskStatusLabel('INTERRUPTED'), '已中断')
+  assert.equal(formatBytes(512), '512 B')
+  assert.equal(formatBytes(1536), '1.5 KB')
+  assert.equal(formatBytes(25600), '25 KB')
+  assert.equal(formatBytes(2 * 1024 * 1024), '2.0 MB')
   assert.equal(botTierLabel('MASTER'), '满级大师')
   assert.equal(taskSourceLabel('BOT_TASK'), 'Bot 任务')
 })
