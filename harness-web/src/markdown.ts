@@ -1,5 +1,7 @@
 import MarkdownIt from 'markdown-it'
 
+const HTML_PREVIEW_LANG_RE = /^(html?|xhtml)$/i
+
 const FENCE_LANG_ALIASES: Record<string, string> = {
   java: 'java', kt: 'java', kotlin: 'java',
   ts: 'ts', tsx: 'ts', typescript: 'ts',
@@ -38,7 +40,10 @@ markdown.renderer.rules.fence = (tokens, index, _options, env) => {
     : `${lines.map(line => highlightLine(line, langId)).join('\n')}${token.content.endsWith('\n') ? '\n' : ''}`
   const langClass = cleanLang ? ` class="language-${markdown.utils.escapeHtml(cleanLang)}"` : ''
   const label = markdown.utils.escapeHtml(cleanLang || 'code')
-  return `<div class="md-code-block"><div class="md-code-bar"><span class="md-code-lang">${label}</span><button type="button" class="md-code-copy" aria-label="复制代码">复制</button></div><pre><code${langClass}>${highlighted}</code></pre></div>\n`
+  const previewBtn = HTML_PREVIEW_LANG_RE.test(cleanLang)
+    ? '<button type="button" class="md-code-preview" aria-label="预览 HTML">预览</button>'
+    : ''
+  return `<div class="md-code-block"><div class="md-code-bar"><span class="md-code-lang">${label}</span><div class="md-code-actions">${previewBtn}<button type="button" class="md-code-copy" aria-label="复制代码">复制</button></div></div><pre><code${langClass}>${highlighted}</code></pre></div>\n`
 }
 // External image URLs in model output are shown as text; rendering never fetches them.
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(`[图片：${tokens[index]?.content || '未命名'}]`)

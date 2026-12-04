@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
 import { absolutePath, artifactKind, fileName, folderOf, formatSize, numberedLines, stateLabel, type Artifact, type ArtifactContent } from './artifacts'
+import HtmlPreviewFrame from './HtmlPreviewFrame.vue'
+import { isHtmlFilePath } from './htmlPreview'
 import { detectLanguage, highlightCodeLine } from './workspaceExplorer'
 import UiIcon from './UiIcon.vue'
 const props = defineProps<{ runId: string; workspace: string; revision: string }>()
@@ -12,7 +14,10 @@ const menu = ref<{ changeId: string; x: number; y: number } | null>(null)
 const menuElement = ref<HTMLElement>()
 const viewer = ref<HTMLDialogElement>()
 const viewing = ref<{ artifact: Artifact; lines: string[] | null; raw: string; error: string } | null>(null)
+const viewerMode = ref<'preview' | 'source'>('source')
+const viewerReloadKey = ref(0)
 const viewerCopied = ref<'content' | 'path' | ''>('')
+const viewingIsHtml = computed(() => viewing.value ? isHtmlFilePath(viewing.value.artifact.path) : false)
 let viewerCopyTimer: ReturnType<typeof setTimeout> | undefined
 const maxLines = 5000
 let loading = false, dirty = false, disposed = false, viewToken = 0, noticeTimer: ReturnType<typeof setTimeout> | undefined
@@ -101,6 +106,8 @@ async function view(artifact: Artifact | null, trigger: HTMLElement | null) {
   viewerTrigger = trigger
   const token = ++viewToken
   viewing.value = { artifact, lines: null, raw: '', error: '' }
+  viewerMode.value = isHtmlFilePath(artifact.path) ? 'preview' : 'source'
+  viewerReloadKey.value += 1
   await nextTick()
   if (viewer.value && !viewer.value.open) viewer.value.showModal()
   try {
@@ -174,6 +181,25 @@ onUnmounted(() => {
         <UiIcon :name="artifactKind(viewing.artifact.path).icon" :size="15" />
         <strong>{{ viewing.artifact.path }}</strong>
         <div class="artifact-viewer-actions">
+          <button
+            v-if="viewingIsHtml && viewing.lines"
+            type="button"
+            class="artifact-viewer-btn"
+            :class="{ active: viewerMode === 'preview' }"
+            @click="viewerMode = viewerMode === 'preview' ? 'source' : 'preview'"
+          >
+            <UiIcon :name="viewerMode === 'preview' ? 'code' : 'eye'" :size="12" />
+            <span>{{ viewerMode === 'preview' ? '查看源码' : '页面预览' }}</span>
+          </button>
+          <button
+            v-if="viewingIsHtml && viewing.lines && viewerMode === 'preview'"
+            type="button"
+            class="artifact-viewer-btn"
+            title="重新加载预览"
+            @click="viewerReloadKey += 1"
+          >
+            <UiIcon name="refresh" :size="12" /><span>重载</span>
+          </button>
           <button type="button" class="artifact-viewer-btn" @click="copyViewer('path')">
             <UiIcon :name="viewerCopied === 'path' ? 'check' : 'copy'" :size="12" /><span>{{ viewerCopied === 'path' ? '已复制路径' : '复制路径' }}</span>
           </button>
@@ -185,10 +211,17 @@ onUnmounted(() => {
       </header>
       <p v-if="viewing.error" class="dialog-error" role="alert">{{ viewing.error }}</p>
       <p v-else-if="!viewing.lines" class="diff-format">正在读取…</p>
+      <div v-else-if="viewingIsHtml && viewerMode === 'preview'" class="artifact-html-preview">
+        <HtmlPreviewFrame
+          :html="viewing.raw"
+          :title="viewing.artifact.path"
+          :reload-key="viewerReloadKey"
+        />
+      </div>
       <div v-else class="artifact-source" tabindex="0">
         <table><tbody><tr v-for="(html, index) in highlightedViewerLines" :key="index"><td class="line-number">{{ index + 1 }}</td><td class="diff-code" v-html="html || '&nbsp;'"></td></tr></tbody></table>
       </div>
-      <p v-if="(viewing.lines?.length ?? 0) > maxLines" class="diff-format">仅显示前 {{ maxLines }} 行，完整内容请{{ viewing.artifact.openable ? '用“打开”查看' : '“另存为”后查看' }}。</p>
+      <p v-if="viewerMode === 'source' && (viewing.lines?.length ?? 0) > maxLines" class="diff-format">仅显示前 {{ maxLines }} 行，完整内容请{{ viewing.artifact.openable ? '用“打开”查看' : '“另存为”后查看' }}。</p>
     </template>
   </dialog>
 </template>

@@ -139,22 +139,23 @@ public final class BotLibraryTools implements WorkspaceTools {
     private static final List<ToolDefinition> APP_DEFINITIONS = List.of(
             new ToolDefinition(
                     "save_app",
-                    "创建或更新一个交互式单文件 HTML 小程序（改页面会递增版本号并留存历史版本；页面内可用 window.harnessBot.getData/setData/onData/sendMessage 或 window.harnessBot.data/save/ask 与数据及 Bot 交互）",
+                    "创建或更新一个交互式单文件 HTML 小程序（改页面会递增版本号并留存历史版本；推荐零外部 CDN 依赖、内联 CSS/JS 与原生 SVG/Canvas；页面内可用 window.harnessBot.data/getData/setData/save/onData/theme/onTheme/sendMessage/ask 与数据及 Bot 交互；大页面可先用 library_write/library_edit 写好文件再通过 html_path 发布）",
                     Map.of(
                             "type",
                             "object",
                             "properties",
                             Map.ofEntries(
-                                    Map.entry("app_id", Map.of("type", "string", "description", "可选：更新已有小程序时传入其 ID，新建留空")),
+                                    Map.entry("app_id", Map.of("type", "string", "description", "可选：更新已有小程序时传入其 ID（4-36 位字母/数字/_/-），新建可留空自动生成")),
                                     Map.entry("name", Map.of("type", "string", "description", "小程序名称（1-60 字）")),
                                     Map.entry("description", Map.of("type", "string", "description", "一句话功能简介")),
                                     Map.entry("icon", Map.of("type", "string", "description", "可选图标：chart/table/calendar/doc/check/clock/team/chat/folder/cube")),
                                     Map.entry("color", Map.of("type", "string", "description", "可选主题色（十六进制，如 #2d5d9c）")),
                                     Map.entry("change", Map.of("type", "string", "description", "可选：本次改动说明（一句话，用于版本记录与聊天卡片）")),
-                                    Map.entry("html", Map.of("type", "string", "description", "完整单文件 HTML（可引用公共 CDN 图表/样式库）")),
+                                    Map.entry("html", Map.of("type", "string", "description", "完整自包含单文件 HTML（与 html_path 二选一；请内联样式与脚本，不要依赖外网 CDN）")),
+                                    Map.entry("html_path", Map.of("type", "string", "description", "可选：从 Bot 资料库中读取已写好的 HTML 相对路径（如 drafts/todo.html），与 html 二选一")),
                                     Map.entry("data", Map.of("type", "object", "description", "可选：初始 JSON 数据对象"))),
                             "required",
-                            List.of("name", "html"),
+                            List.of("name"),
                             "additionalProperties",
                             false)),
             new ToolDefinition(
@@ -283,10 +284,28 @@ public final class BotLibraryTools implements WorkspaceTools {
         String color = node.path("color").asText("").strip();
         String change = node.path("change").asText("").strip();
         String html = node.path("html").asText("");
-        if (name.isEmpty() || html.isBlank()) return new Result(false, "name 与 html 不能为空");
-        String dataJson =
-                node.has("data") && !node.get("data").isNull() ? JSON.writeValueAsString(node.get("data")) : null;
-        return new Result(true, appTools.saveApp(appId, name, desc, icon, color, change, html, dataJson));
+        String htmlPath = node.path("html_path").asText("").strip();
+        if (html.isBlank() && !htmlPath.isEmpty()) {
+            try {
+                Path file = resolveSafe(htmlPath);
+                if (!Files.exists(file) || !Files.isRegularFile(file)) {
+                    return new Result(false, "html_path 指定的文件不存在：" + htmlPath);
+                }
+                if (Files.size(file) > MAX_WRITE_BYTES) {
+                    return new Result(false, "html_path 文件超过 512KB 上限");
+                }
+                html = Files.readString(file, StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException | IOException error) {
+                return new Result(false, "读取 html_path 失败：" + error.getMessage());
+            }
+        }
+        if (name.isEmpty() || html.isBlank()) return new Result(false, "name 不能为空，且需提供 html 或 html_path");
+        try {
+            String dataJson = extractDataJson(node);
+            return new Result(true, appTools.saveApp(appId, name, desc, icon, color, change, html, dataJson));
+        } catch (IOException | RuntimeException error) {
+            return new Result(false, error.getMessage() == null ? "保存小程序失败" : error.getMessage());
+        }
     }
 
     private Result updateAppData(String args, ModelProvider.Cancellation cancellation) throws Exception {
@@ -294,11 +313,27 @@ public final class BotLibraryTools implements WorkspaceTools {
         if (appTools == null) return new Result(false, "小程序服务未启用");
         JsonNode node = parse(args);
         String appId = node.path("app_id").asText("").strip();
-        if (appId.isEmpty() || !node.has("data") || node.get("data").isNull()) {
+        if (appId.isEmpty()) {
             return new Result(false, "app_id 与 data 不能为空");
         }
-        String dataJson = JSON.writeValueAsString(node.get("data"));
-        return new Result(true, appTools.updateAppData(appId, dataJson));
+        try {
+            String dataJson = extractDataJson(node);
+            if (dataJson == null) return new Result(false, "app_id 与 data 不能为空");
+            return new Result(true, appTools.updateAppData(appId, dataJson));
+        } catch (IOException | RuntimeException error) {
+            return new Result(false, error.getMessage() == null ? "更新小程序数据失败" : error.getMessage());
+        }
+    }
+
+    private static String extractDataJson(JsonNode node) throws IOException {
+        if (!node.has("data") || node.get("data").isNull()) return null;
+        JsonNode dataNode = node.get("data");
+        if (dataNode.isTextual()) {
+            String raw = dataNode.asText().strip();
+            if (raw.isEmpty()) return null;
+            return JSON.writeValueAsString(JSON.readTree(raw));
+        }
+        return JSON.writeValueAsString(dataNode);
     }
 
     private Path resolveSafe(String raw) throws IOException {

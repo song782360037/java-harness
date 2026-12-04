@@ -142,7 +142,7 @@ public final class BotService {
 
     public record RawFile(Path path, String mediaType, String filename, long sizeBytes) {}
 
-    private static final int MAX_PREVIEW_BYTES = 200_000;
+    private static final int MAX_PREVIEW_BYTES = 512_000;
 
     private final BotStore store;
     private final SessionStore sessions;

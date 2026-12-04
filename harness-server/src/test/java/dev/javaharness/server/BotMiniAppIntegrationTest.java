@@ -230,6 +230,8 @@ class BotMiniAppIntegrationTest {
         assertThat(bundle.path("data").path("total").asInt()).isEqualTo(12800);
         assertThat(bundle.path("html").asText()).contains("window.harnessBot");
         assertThat(bundle.path("html").asText()).contains("harness-mini-app");
+        assertThat(bundle.path("html").asText()).contains("installStorageShim('localStorage')");
+        assertThat(bundle.path("html").asText()).contains("onTheme");
 
         // Data-only update keeps version at v1
         JsonNode dataUpdated = post("/api/bot-apps/" + appId + "/data", Map.of("total", 25600, "currency", "CNY"));
@@ -251,6 +253,92 @@ class BotMiniAppIntegrationTest {
         assertThat(getRaw("/api/bot-apps/" + appId).statusCode()).isEqualTo(404);
         assertThat(Files.exists(directory.resolve("bot-library").resolve("apps").resolve(appId)))
                 .isFalse();
+    }
+
+    @Test
+    void miniAppSupportsHtmlPathRecoverableToolErrorsAndAutoAppendsCardLink() throws Exception {
+        JsonNode card = post(
+                "/api/bots",
+                Map.of(
+                        "name",
+                        "前端官" + UUID.randomUUID().toString().substring(0, 4),
+                        "roleSummary",
+                        "做轻量小程序",
+                        "systemPrompt",
+                        "你是前端专家"));
+        String botId = card.path("bot").path("id").asText();
+
+        AtomicReference<Integer> step = new AtomicReference<>(0);
+        handler = req -> {
+            if (req.system().contains("独立后台任务执行引擎")) {
+                int current = step.getAndUpdate(v -> v + 1);
+                if (current == 0) {
+                    return UpstreamReply.tool(
+                            "call_write_html",
+                            "library_write",
+                            Map.of(
+                                    "path",
+                                    "drafts/todo.html",
+                                    "content",
+                                    "<!doctype html><html><head><title>Todo</title></head><body><main>待办</main></body></html>"),
+                            json);
+                }
+                if (current == 1) {
+                    // Invalid app_id should return a recoverable tool error instead of aborting the task.
+                    return UpstreamReply.tool(
+                            "call_bad_id",
+                            "save_app",
+                            Map.of(
+                                    "app_id",
+                                    "非法/id",
+                                    "name",
+                                    "待办清单",
+                                    "html_path",
+                                    "drafts/todo.html"),
+                            json);
+                }
+                if (current == 2) {
+                    assertThat(req.lastRole()).isEqualTo("tool");
+                    assertThat(req.lastContent()).contains("小程序 ID 格式无效");
+                    return UpstreamReply.tool(
+                            "call_good_path",
+                            "save_app",
+                            Map.of(
+                                    "app_id",
+                                    "todo-board",
+                                    "name",
+                                    "待办清单",
+                                    "html_path",
+                                    "drafts/todo.html",
+                                    "data",
+                                    "{\"items\":[\"买牛奶\"]}"),
+                            json);
+                }
+                // Deliberately omit [待办清单](app:todo-board) to verify auto-append on task settlement.
+                return UpstreamReply.text("已经帮你做好待办清单了。");
+            }
+            return UpstreamReply.text("收到。");
+        };
+
+        post("/api/bots/" + botId + "/tasks", Map.of("title", "做待办清单", "instruction", "写一个待办清单小程序"));
+
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            JsonNode thread = get("/api/bots/" + botId + "/thread");
+            assertThat(thread.path("apps").size()).isEqualTo(1);
+            assertThat(thread.path("apps").get(0).path("id").asText()).isEqualTo("todo-board");
+            boolean foundCardLink = false;
+            for (JsonNode entry : thread.path("entries")) {
+                if ("TASK_RESULT".equals(entry.path("kind").asText())
+                        && entry.path("content").asText().contains("[待办清单](app:todo-board)")) {
+                    foundCardLink = true;
+                }
+            }
+            assertThat(foundCardLink).isTrue();
+        });
+
+        JsonNode bundle = get("/api/bot-apps/todo-board");
+        assertThat(bundle.path("html").asText()).contains("<main>待办</main>");
+        assertThat(bundle.path("data").path("items").get(0).asText()).isEqualTo("买牛奶");
     }
 
     private JsonNode get(String path) throws Exception {

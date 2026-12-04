@@ -34,5 +34,8 @@ test('completed and streaming code fences escape markup', () => {
     assert.ok(html.includes('<pre><code'))
     assert.ok(!html.includes('<script>'))
     assert.ok(html.includes('&lt;script&gt;'))
+    assert.ok(html.includes('md-code-preview'))
   }
+  const jsHtml = renderMarkdown('```js\nconsole.log(1)\n```')
+  assert.ok(!jsHtml.includes('md-code-preview'))
 })

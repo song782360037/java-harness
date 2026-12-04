@@ -3431,7 +3431,7 @@
   transform: scale(0.58);
   transform-origin: top left;
   pointer-events: none;
-  background: var(--surface);
+  background: #ffffff;
 }
 .miniapp-thumb-placeholder {
   width: 100%;
@@ -3520,6 +3520,16 @@
   border-radius: var(--radius-md);
   max-height: 65vh;
   overflow: auto;
+}
+.bot-modal.is-html-modal {
+  width: min(980px, calc(100vw - 32px));
+}
+.bot-file-html-preview {
+  height: min(68vh, 640px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #ffffff;
 }
 
 
@@ -5291,7 +5301,7 @@
   color: var(--accent);
 }
 .miniapp-frame {
-  background: var(--surface);
+  background: #ffffff;
 }
 
 .island-notice-top {

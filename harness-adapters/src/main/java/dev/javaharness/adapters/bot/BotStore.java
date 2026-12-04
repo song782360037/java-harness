@@ -1131,6 +1131,10 @@ public final class BotStore {
         return assets.miniApps(botId);
     }
 
+    public List<MiniApp> miniAppsByTask(String taskId) {
+        return assets.miniAppsByTask(taskId);
+    }
+
     public MiniApp miniApp(String appId) {
         return assets.miniApp(appId);
     }

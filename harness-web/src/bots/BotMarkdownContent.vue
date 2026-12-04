@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import HtmlPreviewModal from '../HtmlPreviewModal.vue'
+import { isHtmlCodeLanguage } from '../htmlPreview'
 import type { BotCard, BotMiniApp, BotPlaybook } from './api'
 
 const props = defineProps<{
@@ -22,6 +24,7 @@ const emit = defineEmits<{
 }>()
 
 const container = ref<HTMLElement>()
+const previewHtml = ref<string | null>(null)
 const copyTimers = new Set<ReturnType<typeof setTimeout>>()
 
 function esc(value: string): string {
@@ -158,6 +161,19 @@ function enhanceCodeBlocks() {
     const label = document.createElement('span')
     label.className = 'md-code-lang'
     label.textContent = lang || 'code'
+    const actions = document.createElement('div')
+    actions.className = 'md-code-actions'
+    if (isHtmlCodeLanguage(lang)) {
+      const previewBtn = document.createElement('button')
+      previewBtn.type = 'button'
+      previewBtn.className = 'md-code-preview'
+      previewBtn.textContent = '预览'
+      previewBtn.addEventListener('click', event => {
+        event.stopPropagation()
+        previewHtml.value = code?.textContent ?? pre.textContent ?? ''
+      })
+      actions.append(previewBtn)
+    }
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'md-code-copy'
@@ -178,7 +194,8 @@ function enhanceCodeBlocks() {
         button.textContent = '复制失败'
       }
     })
-    bar.append(label, button)
+    actions.append(button)
+    bar.append(label, actions)
     pre.replaceWith(wrapper)
     wrapper.append(bar, pre)
   }
@@ -194,4 +211,10 @@ onUnmounted(() => {
 
 <template>
   <div ref="container" class="markdown-content bot-markdown" @click="onClick" v-html="rendered"></div>
+  <HtmlPreviewModal
+    v-if="previewHtml !== null"
+    :html="previewHtml"
+    title="HTML 代码预览"
+    @close="previewHtml = null"
+  />
 </template>

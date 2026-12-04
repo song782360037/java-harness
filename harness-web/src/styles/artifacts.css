@@ -28,7 +28,9 @@
 .artifact-viewer-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .artifact-viewer-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; height: 26px; padding: 0 9px; border: 0.5px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); font-size: var(--font-caption); }
 .artifact-viewer-btn:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.artifact-viewer-btn.active { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--accent-soft); }
 .artifact-viewer > .dialog-error { margin: 14px; }
+.artifact-html-preview { height: min(72vh, 660px); background: #ffffff; }
 .artifact-source { flex: 1; min-height: 0; overflow: auto; background: var(--code-bg); }
 .artifact-source table { width: 100%; border-collapse: collapse; font: var(--font-caption)/1.75 var(--font-mono); }
 .artifact-source td { padding: 0 10px; vertical-align: top; }

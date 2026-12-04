@@ -1026,8 +1026,25 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
         });
 
         boolean delegated = !task.originBotId().equals(task.botId());
+        String displayOutput = output;
+        if (completed) {
+            List<MiniApp> taskApps = store.miniAppsByTask(taskId);
+            if (!taskApps.isEmpty()) {
+                var missingLinks = new ArrayList<String>();
+                for (MiniApp app : taskApps) {
+                    if (!displayOutput.contains("](app:" + app.id() + ")")) {
+                        missingLinks.add("[" + app.name() + "](app:" + app.id() + ")");
+                    }
+                }
+                if (!missingLinks.isEmpty()) {
+                    displayOutput = displayOutput.isEmpty()
+                            ? "已生成交互小程序：" + String.join("、", missingLinks)
+                            : displayOutput + "\n\n交互小程序：" + String.join("、", missingLinks);
+                }
+            }
+        }
         String resultContent =
-                BotMessageSupport.formatTaskResult(task, worker, delegated, completed, output, errorDetail);
+                BotMessageSupport.formatTaskResult(task, worker, delegated, completed, displayOutput, errorDetail);
         write(() -> store.appendEntry(
                 origin.id(),
                 "",

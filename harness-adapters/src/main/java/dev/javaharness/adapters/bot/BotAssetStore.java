@@ -106,6 +106,12 @@ final class BotAssetStore {
                 "SELECT * FROM harness_bot_mini_app WHERE bot_id=? ORDER BY updated_at DESC", MINI_APP, botId);
     }
 
+    List<MiniApp> miniAppsByTask(String taskId) {
+        if (taskId == null || taskId.isBlank()) return List.of();
+        return jdbc.query(
+                "SELECT * FROM harness_bot_mini_app WHERE last_task_id=? ORDER BY updated_at ASC", MINI_APP, taskId);
+    }
+
     MiniApp miniApp(String appId) {
         var rows = jdbc.query("SELECT * FROM harness_bot_mini_app WHERE id=?", MINI_APP, appId);
         if (rows.isEmpty()) throw new HarnessException("NOT_FOUND", "小程序不存在");

@@ -40,16 +40,61 @@ public final class BotMiniAppService {
     private static final String LIVE_RUNTIME_TEMPLATE = """
             <script>
             (function () {
+              function installStorageShim(name) {
+                try {
+                  var nativeStore = window[name];
+                  if (nativeStore) {
+                    nativeStore.setItem('__hb_probe__', '1');
+                    nativeStore.removeItem('__hb_probe__');
+                    return;
+                  }
+                } catch (e) {}
+                try {
+                  var bag = Object.create(null);
+                  var shim = {
+                    get length() { return Object.keys(bag).length; },
+                    key: function (i) { var ks = Object.keys(bag); return i >= 0 && i < ks.length ? ks[i] : null; },
+                    getItem: function (k) { k = String(k); return Object.prototype.hasOwnProperty.call(bag, k) ? bag[k] : null; },
+                    setItem: function (k, v) { bag[String(k)] = String(v); },
+                    removeItem: function (k) { delete bag[String(k)]; },
+                    clear: function () { bag = Object.create(null); }
+                  };
+                  Object.defineProperty(window, name, { configurable: true, enumerable: true, get: function () { return shim; } });
+                } catch (e) {}
+              }
+              installStorageShim('localStorage');
+              installStorageShim('sessionStorage');
               if (window.harnessBot) return;
               var currentData = __INITIAL_DATA__;
+              var currentTheme = 'light';
               var seq = 0;
               var pending = Object.create(null);
               var listeners = [];
-              function request(action, payload) {
+              var themeListeners = [];
+              function request(action, payload, timeoutMs, fallbackValue) {
                 return new Promise(function (resolve, reject) {
                   var id = 'hb_' + (++seq);
-                  pending[id] = { resolve: resolve, reject: reject };
-                  window.parent.postMessage({ source: 'harness-mini-app', id: id, action: action, payload: payload }, '*');
+                  var timer = null;
+                  if (timeoutMs > 0) {
+                    timer = setTimeout(function () {
+                      if (pending[id]) {
+                        delete pending[id];
+                        resolve(fallbackValue);
+                      }
+                    }, timeoutMs);
+                  }
+                  pending[id] = {
+                    resolve: function (v) { if (timer) clearTimeout(timer); resolve(v); },
+                    reject: function (err) { if (timer) clearTimeout(timer); reject(err); }
+                  };
+                  try {
+                    window.parent.postMessage({ source: 'harness-mini-app', id: id, action: action, payload: payload }, '*');
+                  } catch (e) {
+                    delete pending[id];
+                    if (timer) clearTimeout(timer);
+                    if (timeoutMs > 0) resolve(fallbackValue);
+                    else reject(e);
+                  }
                 });
               }
               function reportError(raw) {
@@ -59,7 +104,8 @@ public final class BotMiniAppService {
                 } catch (e) {}
               }
               window.addEventListener('error', function (event) {
-                reportError(event && (event.message || event.error) ? (event.message || event.error) : '页面脚本运行异常');
+                var detail = event && (event.message || (event.error && event.error.message) || event.error);
+                reportError(detail || '页面脚本运行异常');
               });
               window.addEventListener('unhandledrejection', function (event) {
                 reportError(event ? event.reason : '未处理的 Promise 异常');
@@ -72,6 +118,12 @@ public final class BotMiniAppService {
                   listeners.forEach(function (fn) { try { fn(msg.data); } catch (e) { reportError(e); } });
                   return;
                 }
+                if (msg.type === 'theme') {
+                  currentTheme = msg.scheme === 'dark' ? 'dark' : 'light';
+                  try { document.documentElement.dataset.theme = currentTheme; } catch (e) {}
+                  themeListeners.forEach(function (fn) { try { fn(currentTheme); } catch (e) { reportError(e); } });
+                  return;
+                }
                 if (msg.id && pending[msg.id]) {
                   var p = pending[msg.id];
                   delete pending[msg.id];
@@ -81,14 +133,19 @@ public final class BotMiniAppService {
               });
               var api = {
                 get data() { return currentData; },
-                getData: function () { return request('getData', null).then(function (d) { currentData = d; return d; }); },
-                setData: function (data) { currentData = data; return request('setData', data); },
-                save: function (data) { currentData = data; return request('setData', data); },
-                sendMessage: function (text) { return request('sendMessage', String(text || '')); },
-                ask: function (text) { return request('sendMessage', String(text || '')); },
+                get theme() { return currentTheme; },
+                getData: function () { return request('getData', null, 250, currentData).then(function (d) { currentData = d; return d; }); },
+                setData: function (data) { currentData = data; return request('setData', data, 0); },
+                save: function (data) { currentData = data; return request('setData', data, 0); },
+                sendMessage: function (text) { return request('sendMessage', String(text || ''), 0); },
+                ask: function (text) { return request('sendMessage', String(text || ''), 0); },
                 onData: function (fn) {
                   if (typeof fn === 'function') listeners.push(fn);
                   return function () { listeners = listeners.filter(function (item) { return item !== fn; }); };
+                },
+                onTheme: function (fn) {
+                  if (typeof fn === 'function') themeListeners.push(fn);
+                  return function () { themeListeners = themeListeners.filter(function (item) { return item !== fn; }); };
                 }
               };
               window.harnessBot = Object.freeze(api);
@@ -99,10 +156,37 @@ public final class BotMiniAppService {
     private static final String STANDALONE_RUNTIME_TEMPLATE = """
             <script>
             (function () {
+              function installStorageShim(name) {
+                try {
+                  var nativeStore = window[name];
+                  if (nativeStore) {
+                    nativeStore.setItem('__hb_probe__', '1');
+                    nativeStore.removeItem('__hb_probe__');
+                    return;
+                  }
+                } catch (e) {}
+                try {
+                  var bag = Object.create(null);
+                  var shim = {
+                    get length() { return Object.keys(bag).length; },
+                    key: function (i) { var ks = Object.keys(bag); return i >= 0 && i < ks.length ? ks[i] : null; },
+                    getItem: function (k) { k = String(k); return Object.prototype.hasOwnProperty.call(bag, k) ? bag[k] : null; },
+                    setItem: function (k, v) { bag[String(k)] = String(v); },
+                    removeItem: function (k) { delete bag[String(k)]; },
+                    clear: function () { bag = Object.create(null); }
+                  };
+                  Object.defineProperty(window, name, { configurable: true, enumerable: true, get: function () { return shim; } });
+                } catch (e) {}
+              }
+              installStorageShim('localStorage');
+              installStorageShim('sessionStorage');
               var currentData = __INITIAL_DATA__;
+              var currentTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
               var listeners = [];
+              var themeListeners = [];
               var api = {
                 get data() { return currentData; },
+                get theme() { return currentTheme; },
                 getData: function () { return Promise.resolve(currentData); },
                 setData: function (next) {
                   currentData = next;
@@ -115,6 +199,10 @@ public final class BotMiniAppService {
                 onData: function (fn) {
                   if (typeof fn === 'function') listeners.push(fn);
                   return function () { listeners = listeners.filter(function (item) { return item !== fn; }); };
+                },
+                onTheme: function (fn) {
+                  if (typeof fn === 'function') themeListeners.push(fn);
+                  return function () { themeListeners = themeListeners.filter(function (item) { return item !== fn; }); };
                 }
               };
               window.harnessBot = Object.freeze(api);

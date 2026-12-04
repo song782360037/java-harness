@@ -24,10 +24,23 @@ const emit = defineEmits<{
 }>()
 
 const cardRef = ref<HTMLElement>()
+const frameRef = ref<HTMLIFrameElement>()
 const inView = ref(typeof IntersectionObserver === 'undefined')
 const bundle = ref<BotMiniAppBundle | null>(null)
 const failed = ref(false)
 let observer: IntersectionObserver | null = null
+
+function onThumbMessage(event: MessageEvent) {
+  if (!frameRef.value || event.source !== frameRef.value.contentWindow) return
+  const msg = event.data as { source?: string; id?: string; action?: string } | null
+  if (!msg || msg.source !== 'harness-mini-app' || !msg.id) return
+  if (msg.action === 'getData') {
+    frameRef.value.contentWindow?.postMessage(
+      { source: 'harness-host', id: msg.id, result: bundle.value?.data ?? {} },
+      '*',
+    )
+  }
+}
 
 const displayName = computed(() => props.app?.name || bundle.value?.app.name || props.fallbackName)
 const version = computed(() => props.app?.version || bundle.value?.app.version || 1)
@@ -60,6 +73,7 @@ async function loadThumb() {
 }
 
 onMounted(() => {
+  window.addEventListener('message', onThumbMessage)
   if (typeof IntersectionObserver !== 'undefined' && cardRef.value) {
     observer = new IntersectionObserver(
       entries => {
@@ -79,6 +93,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('message', onThumbMessage)
   observer?.disconnect()
   observer = null
 })
@@ -99,6 +114,7 @@ watch(() => [props.appId, props.app?.updatedAt], () => { void loadThumb() })
     <div class="miniapp-chat-thumb">
       <iframe
         v-if="bundle && !failed"
+        ref="frameRef"
         class="miniapp-thumb-frame"
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"

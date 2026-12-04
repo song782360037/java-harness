@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { resolvedColorScheme } from '../theme'
 import UiIcon from '../UiIcon.vue'
 import type { BotMiniAppBundle, BotMiniAppVersion } from '../bots/api'
 import { lanApi, LanUnauthorizedError } from './lanApi'
@@ -25,17 +26,6 @@ const appPageError = ref('')
 const appFlash = ref('')
 const appLatestData = ref<unknown>(props.bundle.data)
 
-watch(
-  () => props.bundle,
-  next => {
-    appLatestData.value = next.data
-    previewAppBundle.value = null
-    appVersionsOpen.value = false
-    appPageError.value = ''
-    pushDataToAppFrame(next.data)
-  },
-)
-
 const activeAppBundle = computed(() => previewAppBundle.value ?? props.bundle)
 const shownAppVersion = computed(() => activeAppBundle.value.shownVersion ?? activeAppBundle.value.app.version ?? 1)
 const isPreviewingOldApp = computed(
@@ -43,6 +33,40 @@ const isPreviewingOldApp = computed(
 )
 const sortedAppVersions = computed<BotMiniAppVersion[]>(() =>
   [...(props.bundle.versions ?? [])].sort((a, b) => b.version - a.version),
+)
+const appFrameKey = computed(() => `${props.bundle.app.id}-${shownAppVersion.value}-${appReloadNonce.value}`)
+const appFrameHtml = ref(activeAppBundle.value.html)
+let lastSyncedDataJson = safeStringify(props.bundle.data)
+
+function safeStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value ?? null)
+  } catch {
+    return ''
+  }
+}
+
+watch(appFrameKey, () => {
+  appFrameHtml.value = activeAppBundle.value.html
+  appPageError.value = ''
+})
+
+watch(
+  () => props.bundle,
+  (next, prev) => {
+    appLatestData.value = next.data
+    if (!prev || next.app.id !== prev.app.id || next.app.version !== prev.app.version) {
+      previewAppBundle.value = null
+      appVersionsOpen.value = false
+      appPageError.value = ''
+      lastSyncedDataJson = safeStringify(next.data)
+      return
+    }
+    const serialized = safeStringify(next.data)
+    if (serialized && serialized === lastSyncedDataJson) return
+    lastSyncedDataJson = serialized
+    pushDataToAppFrame(next.data)
+  },
 )
 
 function flashApp(message: string) {
@@ -69,6 +93,17 @@ function formatTime(iso: string): string {
 function pushDataToAppFrame(data: unknown) {
   appFrameRef.value?.contentWindow?.postMessage({ source: 'harness-host', type: 'data', data }, '*')
 }
+
+function pushThemeToAppFrame() {
+  appFrameRef.value?.contentWindow?.postMessage({ source: 'harness-host', type: 'theme', scheme: resolvedColorScheme.value }, '*')
+}
+
+function onAppFrameLoad() {
+  pushDataToAppFrame(appLatestData.value)
+  pushThemeToAppFrame()
+}
+
+watch(resolvedColorScheme, () => { pushThemeToAppFrame() })
 
 async function selectAppVersion(version: number) {
   appVersionsOpen.value = false
@@ -125,8 +160,10 @@ async function onWindowMessage(event: MessageEvent) {
     if (msg.action === 'getData') {
       reply(appLatestData.value)
     } else if (msg.action === 'setData') {
-      await lanApi.saveMiniAppData(props.bundle.app.id, msg.payload ?? {})
-      appLatestData.value = msg.payload ?? {}
+      const nextData = msg.payload ?? {}
+      await lanApi.saveMiniAppData(props.bundle.app.id, nextData)
+      appLatestData.value = nextData
+      lastSyncedDataJson = safeStringify(nextData)
       flashApp('数据已保存')
       reply({ ok: true })
     } else if (msg.action === 'sendMessage') {
@@ -215,14 +252,14 @@ onUnmounted(() => {
 
     <div class="phone-app-stage">
       <iframe
-        :key="`${bundle.app.id}-${shownAppVersion}-${appReloadNonce}`"
+        :key="appFrameKey"
         ref="appFrameRef"
         class="phone-app-frame"
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
         referrerpolicy="no-referrer"
         :title="bundle.app.name"
-        :srcdoc="activeAppBundle.html"
-        @load="pushDataToAppFrame(appLatestData)"
+        :srcdoc="appFrameHtml"
+        @load="onAppFrameLoad"
       ></iframe>
 
       <div v-if="appPageError" class="miniapp-error-banner" role="alert">

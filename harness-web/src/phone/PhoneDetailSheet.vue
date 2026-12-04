@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import HtmlPreviewFrame from '../HtmlPreviewFrame.vue'
+import { isHtmlFilePath } from '../htmlPreview'
 import MarkdownContent from '../MarkdownContent.vue'
 import UiIcon from '../UiIcon.vue'
 import BotLookAvatar from '../bots/BotLookAvatar.vue'
@@ -46,6 +48,8 @@ const emit = defineEmits<{
 }>()
 
 const fileFilter = ref<'all' | 'image' | 'doc'>('all')
+const htmlRawMode = ref(false)
+watch(() => props.previewFile?.file.relativePath, () => { htmlRawMode.value = false })
 const dragY = ref(0)
 const sheetDragging = ref(false)
 let dragStartY = 0
@@ -244,6 +248,14 @@ const filteredFiles = computed(() => {
               >
                 ← 返回文件列表
               </button>
+              <button
+                v-if="isHtmlFilePath(previewFile.file.relativePath) && previewFile.content"
+                type="button"
+                class="phone-ref-chip"
+                @click="htmlRawMode = !htmlRawMode"
+              >
+                {{ htmlRawMode ? '页面预览' : '查看源码' }}
+              </button>
               <small style="color: var(--muted); overflow: hidden; text-overflow: ellipsis;">{{ previewFile.file.relativePath }}</small>
             </div>
             <div v-if="previewFile.loading" class="phone-card">加载文件内容中…</div>
@@ -254,6 +266,16 @@ const filteredFiles = computed(() => {
                 :alt="previewFile.file.relativePath"
                 style="max-width: 100%; border-radius: 10px; cursor: pointer;"
                 @click="emit('openLightbox', previewFile.rawUrl!, previewFile.file.relativePath)"
+              />
+            </div>
+            <div
+              v-else-if="previewFile.content && isHtmlFilePath(previewFile.file.relativePath) && !htmlRawMode"
+              class="phone-file-preview"
+              style="padding: 0; height: 56vh; overflow: hidden; border-radius: 10px;"
+            >
+              <HtmlPreviewFrame
+                :html="previewFile.content.content"
+                :title="previewFile.file.relativePath"
               />
             </div>
             <div v-else-if="previewFile.content" class="phone-file-preview">

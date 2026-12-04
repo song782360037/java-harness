@@ -47,6 +47,24 @@ const versions = computed(() => {
   return [...list].sort((a, b) => b.version - a.version)
 })
 
+// Freeze srcdoc per (appId, version, reloadNonce) so data-only updates hot-push via postMessage without reloading the iframe.
+const frameKey = computed(() => `${props.bundle.app.id}-${shownVersion.value}-${reloadNonce.value}`)
+const frameHtml = ref(activeBundle.value.html)
+let lastSyncedDataJson = safeStringify(props.bundle.data)
+
+function safeStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value ?? null)
+  } catch {
+    return ''
+  }
+}
+
+watch(frameKey, () => {
+  frameHtml.value = activeBundle.value.html
+  pageError.value = ''
+})
+
 // Dragging state (non-modal floating window, with cascade offset support)
 const pos = ref({ x: props.initialOffset?.x ?? 0, y: props.initialOffset?.y ?? 0 })
 const dragging = ref(false)
@@ -88,6 +106,9 @@ function flash(text: string) {
 
 watch(() => props.bundle.data, value => {
   latestData.value = value
+  const serialized = safeStringify(value)
+  if (serialized && serialized === lastSyncedDataJson) return
+  lastSyncedDataJson = serialized
   pushDataToFrame(value)
 })
 
@@ -190,8 +211,10 @@ async function onMessage(event: MessageEvent) {
     if (msg.action === 'getData') {
       reply(latestData.value)
     } else if (msg.action === 'setData') {
-      await botApi.saveMiniAppData(props.bundle.app.id, msg.payload ?? {})
-      latestData.value = msg.payload ?? {}
+      const nextData = msg.payload ?? {}
+      await botApi.saveMiniAppData(props.bundle.app.id, nextData)
+      latestData.value = nextData
+      lastSyncedDataJson = safeStringify(nextData)
       emit('dataUpdated', props.bundle.app.id)
       flash('数据已保存')
       reply({ ok: true })
@@ -280,13 +303,13 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
 
       <div class="miniapp-stage">
         <iframe
-          :key="`${bundle.app.id}-${shownVersion}-${reloadNonce}`"
+          :key="frameKey"
           ref="iframeRef"
           class="miniapp-frame"
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
           referrerpolicy="no-referrer"
           :title="bundle.app.name"
-          :srcdoc="activeBundle.html"
+          :srcdoc="frameHtml"
           @load="onFrameLoad"
         ></iframe>
 

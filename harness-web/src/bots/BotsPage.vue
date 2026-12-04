@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { ApprovalMode, ModelProfile, Workspace } from '../api'
+import HtmlPreviewFrame from '../HtmlPreviewFrame.vue'
+import { downloadHtmlFile, isHtmlFilePath } from '../htmlPreview'
 import MarkdownContent from '../MarkdownContent.vue'
 import RunTimeline from '../RunTimeline.vue'
 import UiIcon from '../UiIcon.vue'
@@ -174,7 +176,7 @@ const inspectingTaskApprovals = computed(() => {
 })
 const skills = ref<BotSkillSummary[]>([])
 const externalAgents = ref<BotExternalAgent[]>([])
-const previewingFile = ref<(BotFileContent & { botId: string; isImage: boolean; isMarkdown: boolean; rawMode: boolean }) | null>(null)
+const previewingFile = ref<(BotFileContent & { botId: string; isImage: boolean; isMarkdown: boolean; isHtml: boolean; rawMode: boolean; reloadKey: number }) | null>(null)
 const fileCopyFlash = ref(false)
 const sharingEntries = ref<BotEntry[] | null>(null)
 const answeringOfferId = ref('')
@@ -813,6 +815,7 @@ async function previewFile(botId: string, relativePath: string) {
   error.value = ''
   const isImage = /\.(png|jpe?g|webp|gif)$/i.test(relativePath)
   const isMarkdown = /\.(md|markdown)$/i.test(relativePath)
+  const isHtml = isHtmlFilePath(relativePath)
   if (isImage) {
     previewingFile.value = {
       botId,
@@ -822,13 +825,15 @@ async function previewFile(botId: string, relativePath: string) {
       truncated: false,
       isImage: true,
       isMarkdown: false,
+      isHtml: false,
       rawMode: false,
+      reloadKey: 0,
     }
     return
   }
   try {
     const content = await botApi.fileContent(botId, relativePath)
-    previewingFile.value = { ...content, botId, isImage: false, isMarkdown, rawMode: !isMarkdown }
+    previewingFile.value = { ...content, botId, isImage: false, isMarkdown, isHtml, rawMode: !(isMarkdown || isHtml), reloadKey: 0 }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '读取资料库文件失败'
   }
@@ -1432,21 +1437,37 @@ onUnmounted(() => {
 
     <Transition name="ui-modal">
       <div v-if="previewingFile" class="bot-modal-scrim" @click.self="previewingFile = null">
-      <div class="bot-modal is-wide">
+      <div class="bot-modal is-wide" :class="{ 'is-html-modal': previewingFile.isHtml && !previewingFile.rawMode }">
         <header>
           <h3>资料库文件：{{ previewingFile.relativePath }}</h3>
           <button type="button" class="icon-button" @click="previewingFile = null"><UiIcon name="close" :size="16" /></button>
         </header>
         <div class="bot-task-detail-meta">
           <span v-if="previewingFile.sizeBytes">大小：{{ formatBytes(previewingFile.sizeBytes) }}</span>
-          <span v-if="previewingFile.truncated" class="bot-fallback-pill">文件较大，仅展示前 200 KB</span>
+          <span v-if="previewingFile.truncated" class="bot-fallback-pill">文件较大，仅展示前 512 KB</span>
           <button
-            v-if="previewingFile.isMarkdown"
+            v-if="previewingFile.isMarkdown || previewingFile.isHtml"
             type="button"
             class="bot-ghost-btn"
             @click="previewingFile.rawMode = !previewingFile.rawMode"
           >
-            {{ previewingFile.rawMode ? '渲染视图' : '查看原文' }}
+            {{ previewingFile.rawMode ? (previewingFile.isHtml ? '页面预览' : '渲染视图') : (previewingFile.isHtml ? '查看源码' : '查看原文') }}
+          </button>
+          <button
+            v-if="previewingFile.isHtml && !previewingFile.rawMode"
+            type="button"
+            class="bot-ghost-btn"
+            @click="previewingFile.reloadKey += 1"
+          >
+            重载
+          </button>
+          <button
+            v-if="previewingFile.isHtml && previewingFile.content"
+            type="button"
+            class="bot-ghost-btn"
+            @click="downloadHtmlFile(previewingFile.relativePath.split('/').pop() || 'page.html', previewingFile.content)"
+          >
+            下载 HTML
           </button>
           <button
             v-if="!previewingFile.isImage && previewingFile.content"
@@ -1459,6 +1480,13 @@ onUnmounted(() => {
         </div>
         <div v-if="previewingFile.isImage" class="bot-file-image-preview">
           <img :src="botApi.rawFileUrl(previewingFile.botId, previewingFile.relativePath)" :alt="previewingFile.relativePath" />
+        </div>
+        <div v-else-if="previewingFile.isHtml && !previewingFile.rawMode" class="bot-file-html-preview">
+          <HtmlPreviewFrame
+            :html="previewingFile.content"
+            :title="previewingFile.relativePath"
+            :reload-key="previewingFile.reloadKey"
+          />
         </div>
         <div v-else-if="previewingFile.isMarkdown && !previewingFile.rawMode" class="bot-file-md-preview">
           <MarkdownContent :content="previewingFile.content" />

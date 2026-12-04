@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import HtmlPreviewModal from './HtmlPreviewModal.vue'
 import { renderMarkdown } from './markdown'
 import { highlightCodeLine } from './workspaceExplorer'
 
 const props = defineProps<{ content: string; streaming?: boolean }>()
 const rendered = computed(() => renderMarkdown(props.content, highlightCodeLine))
 const container = ref<HTMLElement>()
+const previewHtml = ref<string | null>(null)
 const copyTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>()
 
 function blockKey(node: ChildNode): string {
@@ -51,6 +53,11 @@ function syncDom(html: string) {
         if (curLang && nextLang && curLang.textContent !== nextLang.textContent) {
           curLang.textContent = nextLang.textContent
         }
+        const curActions = (cur as HTMLElement).querySelector('.md-code-actions')
+        const nextActions = (next as HTMLElement).querySelector('.md-code-actions')
+        if (curActions && nextActions && !!curActions.querySelector('.md-code-preview') !== !!nextActions.querySelector('.md-code-preview')) {
+          curActions.replaceWith(nextActions)
+        }
         curCode.className = nextCode.className
         curCode.innerHTML = nextCode.innerHTML
         i++
@@ -70,7 +77,15 @@ function syncDom(html: string) {
 }
 
 async function onClick(event: MouseEvent) {
-  const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.md-code-copy')
+  const target = event.target as HTMLElement | null
+  const previewBtn = target?.closest<HTMLButtonElement>('.md-code-preview')
+  if (previewBtn && container.value?.contains(previewBtn)) {
+    const block = previewBtn.closest('.md-code-block')
+    const code = block?.querySelector('pre code') ?? block?.querySelector('pre')
+    previewHtml.value = code?.textContent ?? ''
+    return
+  }
+  const button = target?.closest<HTMLButtonElement>('.md-code-copy')
   if (!button || !container.value?.contains(button)) return
   const block = button.closest('.md-code-block')
   const code = block?.querySelector('pre code') ?? block?.querySelector('pre')
@@ -100,4 +115,12 @@ onUnmounted(() => {
   copyTimers.clear()
 })
 </script>
-<template><div ref="container" class="markdown-content" :class="{ 'is-streaming': streaming }" @click="onClick"></div></template>
+<template>
+  <div ref="container" class="markdown-content" :class="{ 'is-streaming': streaming }" @click="onClick"></div>
+  <HtmlPreviewModal
+    v-if="previewHtml !== null"
+    :html="previewHtml"
+    title="HTML 代码预览"
+    @close="previewHtml = null"
+  />
+</template>

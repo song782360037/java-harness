@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, type WorktreeMutation } from './api'
 import GitChangesPanel from './GitChangesPanel.vue'
+import HtmlPreviewFrame from './HtmlPreviewFrame.vue'
+import HtmlPreviewModal from './HtmlPreviewModal.vue'
+import { isHtmlFilePath } from './htmlPreview'
 import type { FileEntry } from './composer'
 import { mentionLabel } from './composer'
 import {
@@ -41,6 +44,9 @@ const bodyRef = ref<HTMLElement>()
 const splitPercent = ref(38)
 const splitDragging = ref(false)
 const wrapPreview = ref(false)
+const htmlPreviewMode = ref(false)
+const htmlPreviewReloadKey = ref(0)
+const htmlModalOpen = ref(false)
 watch(() => props.activeTab, value => {
   if (value) {
     tab.value = value
@@ -100,6 +106,7 @@ let dragStartWidth = 0
 const scope = computed(() => props.sessionId ? `/sessions/${props.sessionId}` : props.workspaceId ? `/workspaces/${props.workspaceId}` : '')
 const multiRoot = computed(() => props.directories.length > 1)
 const activeLanguage = computed(() => preview.value ? detectLanguage(preview.value.path) : { id: 'text', label: 'Text' })
+const previewIsHtml = computed(() => !!preview.value && !preview.value.binary && isHtmlFilePath(preview.value.path))
 const highlightedLines = computed(() => {
   if (!preview.value || preview.value.binary) return []
   const lang = activeLanguage.value.id
@@ -214,6 +221,9 @@ async function toggleDirectory(root: number, dirPath: string) {
 async function openFile(root: number, filePath: string) {
   if (!scope.value) return
   activeFile.value = { root, path: filePath }
+  htmlPreviewMode.value = isHtmlFilePath(filePath)
+  htmlPreviewReloadKey.value += 1
+  htmlModalOpen.value = false
   const seq = ++previewSeq
   previewLoading.value = true
   previewError.value = ''
@@ -505,7 +515,22 @@ onUnmounted(() => {
             <span v-if="preview && !preview.binary" class="preview-stats">{{ preview.totalLines }} 行 · {{ formatFileSize(preview.size) }}</span>
             <span class="preview-actions-spacer"></span>
             <button
-              v-if="preview && !preview.binary"
+              v-if="previewIsHtml"
+              type="button"
+              class="preview-action-btn"
+              :class="{ active: htmlPreviewMode }"
+              title="在页面预览与源码视图之间切换"
+              @click="htmlPreviewMode = !htmlPreviewMode"
+            >{{ htmlPreviewMode ? '源码' : '预览' }}</button>
+            <button
+              v-if="previewIsHtml"
+              type="button"
+              class="preview-action-btn"
+              title="弹窗放大预览 HTML"
+              @click="htmlModalOpen = true"
+            ><UiIcon name="scan" :size="12" /><span>放大</span></button>
+            <button
+              v-if="preview && !preview.binary && !htmlPreviewMode"
               type="button"
               class="preview-action-btn"
               :class="{ active: wrapPreview }"
@@ -538,7 +563,14 @@ onUnmounted(() => {
         </div>
         <div v-else-if="preview" class="preview-code-wrap">
           <p v-if="preview.truncated" class="preview-truncated">文件超过 256 KB，当前仅预览前段内容。</p>
-          <div class="code-viewer" :class="{ 'is-wrap': wrapPreview }" tabindex="0">
+          <div v-if="previewIsHtml && htmlPreviewMode" class="preview-html-stage">
+            <HtmlPreviewFrame
+              :html="preview.content"
+              :title="preview.path"
+              :reload-key="htmlPreviewReloadKey"
+            />
+          </div>
+          <div v-else class="code-viewer" :class="{ 'is-wrap': wrapPreview }" tabindex="0">
             <table>
               <tbody>
                 <tr v-for="(html, index) in highlightedLines" :key="index">
@@ -552,6 +584,12 @@ onUnmounted(() => {
       </section>
     </div>
     </div>
+    <HtmlPreviewModal
+      v-if="htmlModalOpen && preview && previewIsHtml"
+      :html="preview.content"
+      :title="preview.path"
+      @close="htmlModalOpen = false"
+    />
   </aside>
 </template>
 
@@ -930,10 +968,16 @@ onUnmounted(() => {
   font-weight: 500;
   cursor: pointer;
 }
-.preview-action-btn:hover {
+.preview-action-btn:hover,
+.preview-action-btn.active {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
+}
+.preview-html-stage {
+  flex: 1;
+  min-height: 0;
+  background: #ffffff;
 }
 .preview-empty {
   flex: 1;
