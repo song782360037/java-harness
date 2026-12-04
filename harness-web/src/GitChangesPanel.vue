@@ -38,6 +38,27 @@ const commitMessage = ref('')
 const confirmDiscardPath = ref('')
 const removeWorktreeAfterMerge = ref(true)
 const deleteBranchAfterMerge = ref(true)
+const splitRef = ref<HTMLElement>()
+const splitPercent = ref(42)
+const splitDragging = ref(false)
+const wrapDiff = ref(false)
+
+function startSplitResize(event: PointerEvent) {
+  splitDragging.value = true
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+function onSplitResizeMove(event: PointerEvent) {
+  if (!splitDragging.value || !splitRef.value) return
+  const rect = splitRef.value.getBoundingClientRect()
+  if (rect.height <= 0) return
+  const pct = ((event.clientY - rect.top) / rect.height) * 100
+  splitPercent.value = Math.max(18, Math.min(72, Math.round(pct)))
+}
+function stopSplitResize(event: PointerEvent) {
+  if (!splitDragging.value) return
+  splitDragging.value = false
+  try { (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId) } catch { /* ignore */ }
+}
 
 let statusSeq = 0
 let diffSeq = 0
@@ -212,24 +233,24 @@ defineExpose({ refresh: loadStatus })
       <p v-if="notice" class="git-notice" role="status">{{ notice }}</p>
       <p v-if="error" class="git-error" role="alert">{{ error }}</p>
 
-      <div class="git-commit-box">
+      <div v-if="totalDirty > 0" class="git-commit-box">
         <textarea
           v-model="commitMessage"
           rows="2"
           placeholder="输入提交说明（Ctrl/Cmd + Enter 提交）…"
-          :disabled="busy || disabled || totalDirty === 0"
+          :disabled="busy || disabled"
           @keydown.ctrl.enter.prevent="submitCommit"
           @keydown.meta.enter.prevent="submitCommit"
         ></textarea>
         <div class="git-commit-actions">
-          <small>{{ hasStaged ? `提交已暂存的 ${groups.staged.length} 个文件` : totalDirty ? `自动暂存并提交全部 ${totalDirty} 个文件` : '无待提交改动' }}</small>
-          <button type="button" class="git-commit-btn" :disabled="busy || disabled || totalDirty === 0 || !commitMessage.trim()" @click="submitCommit">
+          <small>{{ hasStaged ? `提交已暂存的 ${groups.staged.length} 个文件` : `自动暂存并提交全部 ${totalDirty} 个文件` }}</small>
+          <button type="button" class="git-commit-btn" :disabled="busy || disabled || !commitMessage.trim()" @click="submitCommit">
             {{ busy ? '提交中…' : hasStaged ? '提交' : '全部提交' }}
           </button>
         </div>
       </div>
 
-      <div class="git-split" :class="{ 'has-diff': !!selected }">
+      <div ref="splitRef" class="git-split" :class="{ 'has-diff': !!selected }" :style="selected ? { '--git-split-pct': `${splitPercent}%` } : undefined">
         <div class="git-file-lists">
           <section v-if="groups.staged.length" class="git-section">
             <header class="git-section-head">
@@ -296,24 +317,47 @@ defineExpose({ refresh: loadStatus })
           </section>
         </div>
 
-        <section v-if="selected" class="git-diff-pane" aria-label="文件差异预览">
+        <div
+          v-if="selected"
+          class="git-split-handle"
+          :class="{ dragging: splitDragging }"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="调整变更列表与差异预览高度"
+          @pointerdown="startSplitResize"
+          @pointermove="onSplitResizeMove"
+          @pointerup="stopSplitResize"
+          @pointercancel="stopSplitResize"
+        ></div>
+
+        <section v-if="selected" class="git-diff-pane" :class="{ 'is-loading': diffLoading && !!diff }" aria-label="文件差异预览">
           <header class="git-diff-head">
-            <strong :title="selected.path">{{ fileName(selected.path) }} <small>({{ selected.staged ? '已暂存' : '工作区' }})</small></strong>
-            <button type="button" class="icon-button" aria-label="关闭差异预览" @click="selected = null; diff = null"><UiIcon name="close" :size="14" /></button>
+            <div class="git-diff-title">
+              <strong :title="selected.path">{{ fileName(selected.path) }}</strong>
+              <small :title="selected.path">{{ dirName(selected.path) ? `${dirName(selected.path)} · ` : '' }}{{ selected.staged ? '已暂存' : '工作区' }}</small>
+            </div>
+            <div class="git-diff-head-actions">
+              <span v-if="diffLoading && diff" class="loading-indicator" aria-label="读取差异中"></span>
+              <button type="button" class="git-mini-btn" :class="{ active: wrapDiff }" @click="wrapDiff = !wrapDiff">换行</button>
+              <button type="button" class="icon-button" aria-label="关闭差异预览" @click="selected = null; diff = null"><UiIcon name="close" :size="14" /></button>
+            </div>
           </header>
           <div v-if="diffLoading && !diff" class="git-empty"><span class="loading-indicator"></span><span>读取差异…</span></div>
           <p v-else-if="diffError" class="git-error" role="alert">{{ diffError }}</p>
           <p v-else-if="diff?.binary" class="git-empty">二进制文件差异，暂不支持文本显示。</p>
           <p v-else-if="diff && !diffRows.length" class="git-empty">该视图下无文本差异。</p>
-          <div v-else-if="diff" class="git-diff-viewer" tabindex="0">
+          <div v-else-if="diff" class="git-diff-viewer" :class="{ 'is-wrap': wrapDiff }" tabindex="0">
             <p v-if="diff.truncated" class="git-diff-truncated">差异内容较大，仅展示前段内容。</p>
             <table>
               <tbody>
                 <tr v-for="(row, index) in diffRows" :key="index" :class="`diff-${row.kind}`">
-                  <td class="diff-ln">{{ row.oldLine ?? '' }}</td>
-                  <td class="diff-ln">{{ row.newLine ?? '' }}</td>
-                  <td class="diff-sign">{{ row.kind === 'add' ? '+' : row.kind === 'remove' ? '-' : '' }}</td>
-                  <td class="diff-code"><code>{{ row.text || ' ' }}</code></td>
+                  <td v-if="row.kind === 'hunk'" colspan="4" class="diff-hunk-cell"><code>{{ row.text }}</code></td>
+                  <template v-else>
+                    <td class="diff-ln">{{ row.oldLine ?? '' }}</td>
+                    <td class="diff-ln">{{ row.newLine ?? '' }}</td>
+                    <td class="diff-sign">{{ row.kind === 'add' ? '+' : row.kind === 'remove' ? '−' : '' }}</td>
+                    <td class="diff-code"><code>{{ row.text || ' ' }}</code></td>
+                  </template>
                 </tr>
               </tbody>
             </table>
@@ -331,7 +375,7 @@ defineExpose({ refresh: loadStatus })
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--font-caption);
 }
 .git-empty {
   padding: 20px 14px;
@@ -395,8 +439,8 @@ defineExpose({ refresh: loadStatus })
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
-  font-size: 11px;
+  color: var(--on-accent);
+  font-size: var(--font-caption);
 }
 .git-ahead-muted {
   color: var(--muted);
@@ -414,12 +458,14 @@ defineExpose({ refresh: loadStatus })
   cursor: pointer;
 }
 .git-merge-btn {
+  min-height: 30px;
   height: 30px;
+  padding: 0 12px;
   border: none;
   border-radius: var(--radius-md);
   background: var(--accent);
-  color: #fff;
-  font-size: 12px;
+  color: var(--on-accent);
+  font-size: var(--font-caption);
   font-weight: 500;
   cursor: pointer;
 }
@@ -477,13 +523,14 @@ defineExpose({ refresh: loadStatus })
   font-size: 11px;
 }
 .git-commit-btn {
+  min-height: 28px;
   height: 28px;
   padding: 0 12px;
   border: none;
   border-radius: var(--radius-md);
   background: var(--accent);
-  color: #fff;
-  font-size: 12px;
+  color: var(--on-accent);
+  font-size: var(--font-caption);
   font-weight: 500;
   cursor: pointer;
 }
@@ -505,8 +552,23 @@ defineExpose({ refresh: loadStatus })
   padding: 6px 0;
 }
 .git-split.has-diff .git-file-lists {
-  flex: 0 0 42%;
-  border-bottom: 0.5px solid var(--border);
+  flex: 0 0 var(--git-split-pct, 42%);
+  min-height: 88px;
+}
+.git-split-handle {
+  height: 5px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  background: var(--border);
+  background-clip: content-box;
+  padding: 2px 0;
+  touch-action: none;
+  transition: background-color .14s ease;
+}
+.git-split-handle:hover,
+.git-split-handle.dragging {
+  background: var(--accent);
+  padding: 1px 0;
 }
 .git-section {
   margin-bottom: 8px;
@@ -517,14 +579,22 @@ defineExpose({ refresh: loadStatus })
   justify-content: space-between;
   padding: 4px 12px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 .git-mini-btn {
-  border: none;
+  min-height: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0.5px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--font-caption);
   cursor: pointer;
+}
+.git-mini-btn.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .git-file-row {
   display: flex;
@@ -563,10 +633,10 @@ defineExpose({ refresh: loadStatus })
   font-weight: 700;
   flex-shrink: 0;
 }
-.tone-add { background: rgba(22, 163, 74, 0.14); color: #15803d; }
-.tone-modify { background: rgba(217, 119, 6, 0.15); color: #b45309; }
-.tone-delete { background: rgba(220, 38, 38, 0.14); color: #b91c1c; }
-.tone-rename { background: rgba(37, 99, 235, 0.14); color: #1d4ed8; }
+.tone-add { background: var(--success-bg); color: var(--success); }
+.tone-modify { background: var(--warning-bg); color: var(--warning); }
+.tone-delete { background: var(--danger-bg); color: var(--danger); }
+.tone-rename { background: var(--info-bg); color: var(--info); }
 .git-file-copy {
   display: flex;
   flex-direction: column;
@@ -585,14 +655,18 @@ defineExpose({ refresh: loadStatus })
   white-space: nowrap;
 }
 .git-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0.5px solid var(--border);
   border-radius: 5px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 11px;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 5px;
+  font-size: var(--font-caption);
+  min-width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 6px;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -645,25 +719,57 @@ defineExpose({ refresh: loadStatus })
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: var(--code-bg);
+}
+.git-diff-pane.is-loading .git-diff-viewer {
+  opacity: 0.55;
+  transition: opacity .14s ease;
 }
 .git-diff-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 6px 10px 6px 12px;
   border-bottom: 0.5px solid var(--border);
   background: var(--subtle);
 }
-.git-diff-head small {
+.git-diff-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.git-diff-title strong,
+.git-diff-title small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-diff-title small {
   color: var(--muted);
   font-weight: 400;
+}
+.git-diff-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.git-diff-head-actions .icon-button {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
 }
 .git-diff-viewer {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-family: var(--font-mono);
+  font-size: var(--font-caption);
+  line-height: 1.62;
+  tab-size: 4;
 }
 .git-diff-truncated {
   margin: 6px 12px;
@@ -673,32 +779,61 @@ defineExpose({ refresh: loadStatus })
   width: 100%;
   border-collapse: collapse;
 }
+.git-diff-viewer tr {
+  background: var(--code-bg);
+}
 .git-diff-viewer td {
   padding: 1px 4px;
   vertical-align: top;
   white-space: pre;
 }
+.git-diff-viewer.is-wrap .diff-code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .diff-ln {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: inherit;
   width: 34px;
+  min-width: 34px;
   text-align: right;
   color: var(--muted);
   user-select: none;
-  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+.diff-ln + .diff-ln {
+  left: 34px;
 }
 .diff-sign {
-  width: 14px;
+  position: sticky;
+  left: 68px;
+  z-index: 1;
+  background: inherit;
+  width: 16px;
+  min-width: 16px;
   text-align: center;
   user-select: none;
 }
 .diff-add {
-  background: rgba(22, 163, 74, 0.12);
+  background: var(--success-bg);
+}
+.diff-add .diff-sign {
+  color: var(--success);
 }
 .diff-remove {
-  background: rgba(220, 38, 38, 0.12);
+  background: var(--danger-bg);
+}
+.diff-remove .diff-sign {
+  color: var(--danger);
 }
 .diff-hunk {
   background: var(--subtle);
   color: var(--accent);
+}
+.diff-hunk-cell {
+  padding: 4px 10px !important;
 }
 .diff-meta {
   color: var(--muted);

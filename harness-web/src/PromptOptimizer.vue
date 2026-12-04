@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
 import type { FileEntry } from './composer'
 import UiIcon from './UiIcon.vue'
@@ -23,8 +23,17 @@ function invalidate() {
   controller?.abort(); controller = null
   busy.value = false; emit('error', '')
 }
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && busy.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    invalidate()
+  }
+}
 watch([identity, () => props.disabled], invalidate, { flush: 'sync' })
-onUnmounted(invalidate)
+onMounted(() => document.addEventListener('keydown', onKeydown))
+onUnmounted(() => { document.removeEventListener('keydown', onKeydown); invalidate() })
+defineExpose({ cancel: invalidate })
 
 // 仅将仍属于当前草稿的结果自动填回输入框。
 async function optimize() {

@@ -40,6 +40,12 @@ async function submit(question: UserQuestion, action: 'answer' | 'skip') {
   } catch (cause) { if (!disposed) error.value = cause instanceof Error ? cause.message : '提交结果暂时无法确认，请刷新记录。' }
   finally { busy.value = false; if (!disposed) void load() }
 }
+function onNoteKeydown(question: UserQuestion, event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !busy.value && props.active && ready(question)) {
+    event.preventDefault()
+    void submit(question, 'answer')
+  }
+}
 function retry() { error.value = ''; void load() }
 onMounted(load)
 watch(() => props.revision, load)
@@ -53,14 +59,13 @@ onUnmounted(() => { disposed = true })
     <article v-for="question in questions" :key="question.id" class="command-card question-card" :aria-label="`${question.question}，${labels[question.status] || question.status}`">
       <details class="command-details" :open="question.status === 'PENDING'">
         <summary><span class="command-summary-title">{{ question.question }}</span><span class="command-status" :data-status="question.status">{{ labels[question.status] || question.status }}</span></summary>
-        <p class="command-purpose">{{ question.question }}</p>
         <div v-if="question.status === 'PENDING'" class="question-options" role="group" :aria-label="`${question.question}（${question.multiSelect ? '可多选' : '单选'}）`">
           <button v-for="option in question.options" :key="option.label" type="button" class="question-option" :class="{ selected: chosen[question.id]?.includes(option.label) }"
             :aria-pressed="!!chosen[question.id]?.includes(option.label)" :disabled="busy || !active" @click="toggle(question, option.label)">
             <strong>{{ option.label }}</strong><span v-if="option.description">{{ option.description }}</span>
           </button>
           <label class="sr-only" :for="`question-note-${question.id}`">补充说明</label>
-          <textarea :id="`question-note-${question.id}`" v-model="notes[question.id]" class="question-note" rows="2" maxlength="2000" :disabled="busy || !active" placeholder="也可以直接写下你的回答或补充说明…" />
+          <textarea :id="`question-note-${question.id}`" v-model="notes[question.id]" class="question-note" rows="2" maxlength="2000" :disabled="busy || !active" placeholder="也可以直接写下你的回答或补充说明（Ctrl/Cmd + Enter 提交）…" @keydown="onNoteKeydown(question, $event)" />
         </div>
         <ul v-else-if="question.status === 'ANSWERED'" class="question-answer">
           <li v-for="label in question.selected" :key="label">{{ label }}</li>

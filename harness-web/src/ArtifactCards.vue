@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
 import { absolutePath, artifactKind, fileName, folderOf, formatSize, numberedLines, stateLabel, type Artifact, type ArtifactContent } from './artifacts'
+import { detectLanguage, highlightCodeLine } from './workspaceExplorer'
 import UiIcon from './UiIcon.vue'
 const props = defineProps<{ runId: string; workspace: string; revision: string }>()
 const artifacts = ref<Artifact[]>([])
@@ -10,7 +11,9 @@ const error = ref('')
 const menu = ref<{ changeId: string; x: number; y: number } | null>(null)
 const menuElement = ref<HTMLElement>()
 const viewer = ref<HTMLDialogElement>()
-const viewing = ref<{ artifact: Artifact; lines: string[] | null; error: string } | null>(null)
+const viewing = ref<{ artifact: Artifact; lines: string[] | null; raw: string; error: string } | null>(null)
+const viewerCopied = ref<'content' | 'path' | ''>('')
+let viewerCopyTimer: ReturnType<typeof setTimeout> | undefined
 const maxLines = 5000
 let loading = false, dirty = false, disposed = false, viewToken = 0, noticeTimer: ReturnType<typeof setTimeout> | undefined
 let menuTrigger: HTMLElement | null = null, viewerTrigger: HTMLElement | null = null
@@ -25,6 +28,11 @@ async function load() {
 }
 const available = (artifact: Artifact) => artifact.state === 'FILE'
 const shownLines = computed(() => viewing.value?.lines?.slice(0, maxLines) ?? [])
+const highlightedViewerLines = computed(() => {
+  if (!viewing.value?.lines) return []
+  const lang = detectLanguage(viewing.value.artifact.path).id
+  return shownLines.value.map(line => highlightCodeLine(line, lang))
+})
 // 菜单按 id 取最新记录，打开期间列表刷新也能反映文件状态。
 const menuArtifact = computed(() => artifacts.value.find(value => value.changeId === menu.value?.changeId) ?? null)
 
@@ -92,17 +100,37 @@ async function view(artifact: Artifact | null, trigger: HTMLElement | null) {
   if (!artifact || !available(artifact)) return
   viewerTrigger = trigger
   const token = ++viewToken
-  viewing.value = { artifact, lines: null, error: '' }
+  viewing.value = { artifact, lines: null, raw: '', error: '' }
   await nextTick()
-  viewer.value?.showModal()
+  if (viewer.value && !viewer.value.open) viewer.value.showModal()
   try {
     const content = await api<ArtifactContent>(`/file-changes/${artifact.changeId}/content`)
-    if (token === viewToken && viewing.value) viewing.value.lines = numberedLines(content.content)
+    if (token === viewToken && viewing.value) {
+      viewing.value.raw = content.content
+      viewing.value.lines = numberedLines(content.content)
+    }
   } catch (cause) {
     if (token === viewToken && viewing.value) viewing.value.error = cause instanceof Error ? cause.message : '文件读取失败'
   }
 }
-function closeViewer() { viewToken++; viewing.value = null; viewerTrigger?.focus() }
+async function copyViewer(kind: 'content' | 'path') {
+  if (!viewing.value) return
+  const text = kind === 'content' ? viewing.value.raw : absolutePath(props.workspace, viewing.value.artifact.path)
+  try {
+    await navigator.clipboard.writeText(text)
+    viewerCopied.value = kind
+    clearTimeout(viewerCopyTimer)
+    viewerCopyTimer = setTimeout(() => { viewerCopied.value = '' }, 1600)
+  } catch { /* ignore */ }
+}
+function closeViewer() {
+  viewToken++
+  viewerCopied.value = ''
+  viewerTrigger?.focus()
+}
+function onViewerBackdropClick(event: MouseEvent) {
+  if (event.target === viewer.value) viewer.value?.close()
+}
 onMounted(() => {
   void load()
   document.addEventListener('pointerdown', outside); document.addEventListener('focusin', outside)
@@ -110,7 +138,7 @@ onMounted(() => {
 })
 watch(() => props.revision, load)
 onUnmounted(() => {
-  disposed = true; clearTimeout(noticeTimer)
+  disposed = true; clearTimeout(noticeTimer); clearTimeout(viewerCopyTimer)
   document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', outside)
   window.removeEventListener('scroll', dismiss, true); window.removeEventListener('resize', dismiss)
 })
@@ -130,21 +158,37 @@ onUnmounted(() => {
     <p v-if="artifacts.some(artifact => !available(artifact))" class="artifact-notice">产物读取的是当前磁盘文件。文件不存在或无法访问时，可从下方文件修改记录查看本次差异，或在更多操作中复制路径检查。</p>
     <p v-if="error" class="dialog-error" role="alert">{{ error }}</p>
     <p v-else-if="notice" class="artifact-notice" role="status">{{ notice }}</p>
-    <div v-if="menu && menuArtifact" ref="menuElement" class="session-menu artifact-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" role="menu" :aria-label="`${menuArtifact.path} 的操作`" @keydown="navigateMenu">
-      <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact)" @click="view(menuArtifact, menuTrigger)"><UiIcon name="eye" :size="14" /><span>查看内容</span></button>
-      <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact) || !menuArtifact.openable" :title="menuArtifact.openable ? undefined : '此类文件可能被系统直接执行，请打开所在文件夹'" @click="system('open')"><UiIcon name="file" :size="14" /><span>打开</span></button>
-      <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact)" @click="system('reveal')"><UiIcon name="folder" :size="14" /><span>打开所在文件夹</span></button>
-      <button type="button" role="menuitem" tabindex="-1" @click="copyPath"><UiIcon name="copy" :size="14" /><span>复制路径</span></button>
-      <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact)" @click="saveAs"><UiIcon name="down" :size="14" /><span>另存为</span></button>
-    </div>
+    <Transition name="ui-pop">
+      <div v-if="menu && menuArtifact" ref="menuElement" class="session-menu artifact-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" role="menu" :aria-label="`${menuArtifact.path} 的操作`" @keydown="navigateMenu">
+        <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact)" @click="view(menuArtifact, menuTrigger)"><UiIcon name="eye" :size="14" /><span>查看内容</span></button>
+        <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact) || !menuArtifact.openable" :title="menuArtifact.openable ? undefined : '此类文件可能被系统直接执行，请打开所在文件夹'" @click="system('open')"><UiIcon name="file" :size="14" /><span>打开</span></button>
+        <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact)" @click="system('reveal')"><UiIcon name="folder" :size="14" /><span>打开所在文件夹</span></button>
+        <button type="button" role="menuitem" tabindex="-1" @click="copyPath"><UiIcon name="copy" :size="14" /><span>复制路径</span></button>
+        <button type="button" role="menuitem" tabindex="-1" :disabled="!available(menuArtifact)" @click="saveAs"><UiIcon name="down" :size="14" /><span>另存为</span></button>
+      </div>
+    </Transition>
   </section>
-  <dialog v-if="viewing" ref="viewer" class="artifact-viewer" :aria-label="`${viewing.artifact.path} 的内容`" @close="closeViewer">
-    <header><UiIcon :name="artifactKind(viewing.artifact.path).icon" :size="15" /><strong>{{ viewing.artifact.path }}</strong><button type="button" class="icon-button" aria-label="关闭" title="关闭" @click="viewer?.close()"><UiIcon name="close" :size="15" /></button></header>
-    <p v-if="viewing.error" class="dialog-error" role="alert">{{ viewing.error }}</p>
-    <p v-else-if="!viewing.lines" class="diff-format">正在读取…</p>
-    <div v-else class="artifact-source" tabindex="0">
-      <table><tbody><tr v-for="(line, index) in shownLines" :key="index"><td class="line-number">{{ index + 1 }}</td><td class="diff-code">{{ line }}</td></tr></tbody></table>
-    </div>
-    <p v-if="(viewing.lines?.length ?? 0) > maxLines" class="diff-format">仅显示前 {{ maxLines }} 行，完整内容请{{ viewing.artifact.openable ? '用“打开”查看' : '“另存为”后查看' }}。</p>
+  <dialog ref="viewer" class="artifact-viewer" :aria-label="viewing ? `${viewing.artifact.path} 的内容` : '产物预览'" @close="closeViewer" @click="onViewerBackdropClick" @keydown.esc.stop>
+    <template v-if="viewing">
+      <header>
+        <UiIcon :name="artifactKind(viewing.artifact.path).icon" :size="15" />
+        <strong>{{ viewing.artifact.path }}</strong>
+        <div class="artifact-viewer-actions">
+          <button type="button" class="artifact-viewer-btn" @click="copyViewer('path')">
+            <UiIcon :name="viewerCopied === 'path' ? 'check' : 'copy'" :size="12" /><span>{{ viewerCopied === 'path' ? '已复制路径' : '复制路径' }}</span>
+          </button>
+          <button v-if="viewing.lines" type="button" class="artifact-viewer-btn" @click="copyViewer('content')">
+            <UiIcon :name="viewerCopied === 'content' ? 'check' : 'copy'" :size="12" /><span>{{ viewerCopied === 'content' ? '已复制内容' : '复制内容' }}</span>
+          </button>
+          <button type="button" class="icon-button" aria-label="关闭" title="关闭" @click="viewer?.close()"><UiIcon name="close" :size="15" /></button>
+        </div>
+      </header>
+      <p v-if="viewing.error" class="dialog-error" role="alert">{{ viewing.error }}</p>
+      <p v-else-if="!viewing.lines" class="diff-format">正在读取…</p>
+      <div v-else class="artifact-source" tabindex="0">
+        <table><tbody><tr v-for="(html, index) in highlightedViewerLines" :key="index"><td class="line-number">{{ index + 1 }}</td><td class="diff-code" v-html="html || '&nbsp;'"></td></tr></tbody></table>
+      </div>
+      <p v-if="(viewing.lines?.length ?? 0) > maxLines" class="diff-format">仅显示前 {{ maxLines }} 行，完整内容请{{ viewing.artifact.openable ? '用“打开”查看' : '“另存为”后查看' }}。</p>
+    </template>
   </dialog>
 </template>

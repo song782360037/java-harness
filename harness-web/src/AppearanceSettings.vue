@@ -56,9 +56,15 @@ const desktopStartup = !!window.harnessDesktop?.setStartupAnimation
           :aria-pressed="themePreference === 'system'"
           @click="setTheme('system')"
         >
-          <span class="theme-preview preview-light" style="background: linear-gradient(135deg, #f7f9f7 50%, #181d1a 50%);" aria-hidden="true">
-            <span class="preview-sidebar"><i></i><i></i><i></i></span>
-            <span class="preview-main"><i></i><i></i><span class="preview-composer"></span></span>
+          <span class="theme-preview theme-preview-split" aria-hidden="true">
+            <span class="theme-preview-half preview-light">
+              <span class="preview-sidebar"><i></i><i></i><i></i></span>
+              <span class="preview-main"><i></i><i></i><span class="preview-composer"></span></span>
+            </span>
+            <span class="theme-preview-half preview-dark is-dark-half">
+              <span class="preview-sidebar"><i></i><i></i><i></i></span>
+              <span class="preview-main"><i></i><i></i><span class="preview-composer"></span></span>
+            </span>
           </span>
           <span class="theme-choice-meta">
             <span class="theme-choice-heading">
@@ -159,7 +165,7 @@ const desktopStartup = !!window.harnessDesktop?.setStartupAnimation
               <span class="startup-thumb-emblem">
                 <svg viewBox="0 0 32 32" fill="none">
                   <path d="M12 8H8V24H12M20 8H24V24H20" stroke="#F5F4EE" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
-                  <path d="M8 16H24" stroke="#8DD9B6" stroke-width="2.5" stroke-linecap="round" />
+                  <path d="M8 16H24" stroke="var(--brand-jade)" stroke-width="2.5" stroke-linecap="round" />
                 </svg>
               </span>
             </span>

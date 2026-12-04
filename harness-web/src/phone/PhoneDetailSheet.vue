@@ -4,6 +4,7 @@ import MarkdownContent from '../MarkdownContent.vue'
 import UiIcon from '../UiIcon.vue'
 import BotLookAvatar from '../bots/BotLookAvatar.vue'
 import {
+  botTaskStatusLabel,
   formatRoutineSchedule,
   miniAppIconName,
   type BotFile,
@@ -45,6 +46,31 @@ const emit = defineEmits<{
 }>()
 
 const fileFilter = ref<'all' | 'image' | 'doc'>('all')
+const dragY = ref(0)
+const sheetDragging = ref(false)
+let dragStartY = 0
+
+function onHandleDown(event: PointerEvent) {
+  sheetDragging.value = true
+  dragStartY = event.clientY
+  dragY.value = 0
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+function onHandleMove(event: PointerEvent) {
+  if (!sheetDragging.value) return
+  dragY.value = Math.max(0, event.clientY - dragStartY)
+}
+function onHandleUp(event: PointerEvent) {
+  if (!sheetDragging.value) return
+  sheetDragging.value = false
+  try { (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId) } catch { /* ignore */ }
+  if (dragY.value > 80) {
+    dragY.value = 0
+    emit('close')
+  } else {
+    dragY.value = 0
+  }
+}
 
 function isFileImage(path: string): boolean {
   return /\.(png|jpe?g|gif|webp|bmp)$/i.test(path)
@@ -78,8 +104,22 @@ const filteredFiles = computed(() => {
 
 <template>
   <div class="phone-sheet-scrim" @click.self="emit('close')">
-    <section class="phone-sheet" role="dialog" :aria-label="`${thread.card.bot.name} 面板`">
-      <div class="phone-sheet-handle"></div>
+    <section
+      class="phone-sheet"
+      :class="{ 'is-dragging': sheetDragging }"
+      :style="dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined"
+      role="dialog"
+      :aria-label="`${thread.card.bot.name} 面板`"
+    >
+      <div
+        class="phone-sheet-handle-zone"
+        @pointerdown="onHandleDown"
+        @pointermove="onHandleMove"
+        @pointerup="onHandleUp"
+        @pointercancel="onHandleUp"
+      >
+        <div class="phone-sheet-handle"></div>
+      </div>
       <header class="phone-sheet-head">
         <div class="phone-header-title">
           <BotLookAvatar
@@ -131,14 +171,14 @@ const filteredFiles = computed(() => {
               <div style="display: flex; gap: 6px;">
                 <button
                   type="button"
-                  style="min-height: 28px; padding: 2px 9px; font-size: 12px;"
+                  class="phone-action-btn"
                   @click="emit('runRoutine', rt.id)"
                 >
                   运行
                 </button>
                 <button
                   type="button"
-                  style="min-height: 28px; padding: 2px 9px; font-size: 12px;"
+                  class="phone-action-btn"
                   @click="emit('toggleRoutine', rt.id, !rt.enabled)"
                 >
                   {{ rt.enabled ? '暂停' : '启用' }}
@@ -156,12 +196,12 @@ const filteredFiles = computed(() => {
               <button
                 v-if="tk.status === 'RUNNING' || tk.status === 'QUEUED'"
                 type="button"
-                style="min-height: 28px; padding: 2px 9px; font-size: 12px; color: var(--danger);"
+                class="phone-action-btn is-danger"
                 @click="emit('cancelTask', tk.id)"
               >
                 停止
               </button>
-              <span v-else class="phone-status-pill" :class="{ 'is-failed': tk.status === 'FAILED' }">{{ tk.status }}</span>
+              <span v-else class="phone-status-pill" :class="{ 'is-failed': tk.status === 'FAILED' }">{{ botTaskStatusLabel(tk.status) }}</span>
             </div>
             <small v-if="tk.statusText || tk.summary || tk.errorDetail" style="color: var(--muted)">
               {{ tk.statusText || tk.summary || tk.errorDetail }}
@@ -225,10 +265,10 @@ const filteredFiles = computed(() => {
             </div>
           </template>
           <template v-else>
-            <div style="display: flex; gap: 6px;">
-              <button type="button" class="phone-ref-chip" :style="{ opacity: fileFilter === 'all' ? 1 : 0.6 }" @click="fileFilter = 'all'">全部</button>
-              <button type="button" class="phone-ref-chip" :style="{ opacity: fileFilter === 'image' ? 1 : 0.6 }" @click="fileFilter = 'image'">图片</button>
-              <button type="button" class="phone-ref-chip" :style="{ opacity: fileFilter === 'doc' ? 1 : 0.6 }" @click="fileFilter = 'doc'">文档</button>
+            <div class="phone-filter-row">
+              <button type="button" class="phone-ref-chip" :class="{ 'is-active': fileFilter === 'all' }" @click="fileFilter = 'all'">全部</button>
+              <button type="button" class="phone-ref-chip" :class="{ 'is-active': fileFilter === 'image' }" @click="fileFilter = 'image'">图片</button>
+              <button type="button" class="phone-ref-chip" :class="{ 'is-active': fileFilter === 'doc' }" @click="fileFilter = 'doc'">文档</button>
             </div>
             <div v-if="!filteredFiles.length" class="phone-card" style="color: var(--muted)">暂无资料库文件</div>
             <button

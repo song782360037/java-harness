@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, decidedByLabel, type CommandExecution } from './api'
 import { formatCommandOutput, stripAnsi } from './commandOutput'
 import UiIcon from './UiIcon.vue'
@@ -14,7 +14,36 @@ const streams = ref<Record<string, 'all' | 'stdout' | 'stderr'>>({})
 const expanded = ref<Record<string, boolean>>({})
 const wrapLines = ref<Record<string, boolean>>({})
 const copiedKey = ref('')
+const outputRefs = new Map<string, HTMLElement>()
 let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+function setOutputRef(id: string, el: unknown) {
+  if (el instanceof HTMLElement) outputRefs.set(id, el)
+  else outputRefs.delete(id)
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function highlightedOutputHtml(command: CommandExecution): string {
+  const text = renderedOutput(command).text
+  if (!text) return '（无匹配行）'
+  const q = (queries.value[command.id] || '').trim()
+  if (!q) return escapeHtml(text)
+  const escapedQuery = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(escapedQuery, 'gi')
+  let out = ''
+  let last = 0
+  for (const match of text.matchAll(re)) {
+    const idx = match.index ?? 0
+    out += escapeHtml(text.slice(last, idx))
+    out += `<mark class="command-highlight">${escapeHtml(match[0])}</mark>`
+    last = idx + match[0].length
+  }
+  out += escapeHtml(text.slice(last))
+  return out
+}
 
 const labels: Record<string, string> = { REVIEWING: '智能审批中', PENDING: '等待审批', APPROVED: '已批准', RUNNING: '执行中', STOPPING: '正在停止',
   COMPLETED: '已完成', FAILED: '执行失败', REJECTED: '已拒绝', CANCELLED: '已停止', TIMED_OUT: '已超时', OUTPUT_LIMIT: '输出已截断', INTERRUPTED: '已中断' }
@@ -75,9 +104,19 @@ async function copyText(key: string, text: string) {
 function retry() { error.value = ''; void load() }
 onMounted(load)
 watch(() => props.revision, load)
-watch(commands, values => emit('activity', values.some(value => value.status === 'REVIEWING') ? '智能审批命令中'
-  : values.some(value => value.status === 'PENDING') ? '等待命令审批'
-  : values.some(value => ['APPROVED', 'RUNNING', 'STOPPING'].includes(value.status)) ? '正在执行命令' : ''), { immediate: true })
+watch(commands, values => {
+  emit('activity', values.some(value => value.status === 'REVIEWING') ? '智能审批命令中'
+    : values.some(value => value.status === 'PENDING') ? '等待命令审批'
+    : values.some(value => ['APPROVED', 'RUNNING', 'STOPPING'].includes(value.status)) ? '正在执行命令' : '')
+  void nextTick(() => {
+    for (const cmd of values) {
+      if (cmd.status === 'RUNNING' && !queries.value[cmd.id]?.trim()) {
+        const el = outputRefs.get(cmd.id)
+        if (el) el.scrollTop = el.scrollHeight
+      }
+    }
+  })
+}, { immediate: true })
 onUnmounted(() => { disposed = true; clearTimeout(copyTimer) })
 </script>
 <template>
@@ -86,15 +125,14 @@ onUnmounted(() => { disposed = true; clearTimeout(copyTimer) })
     <p v-if="error" class="dialog-error" role="alert">{{ error }} <button type="button" @click="retry">刷新记录</button></p>
     <article v-for="command in commands" :key="command.id" class="command-card" :aria-label="`${command.purpose}，${labels[command.status] || command.status}`">
       <details class="command-details" :open="['REVIEWING', 'PENDING', 'APPROVED', 'RUNNING', 'STOPPING', 'FAILED', 'TIMED_OUT'].includes(command.status)">
-      <summary><span class="command-summary-title">{{ command.purpose }}</span><span v-if="decidedByLabel(command.decidedBy, command.status)" class="command-decided">{{ decidedByLabel(command.decidedBy, command.status) }}</span><span class="command-status" :data-status="command.status">{{ labels[command.status] || command.status }}</span></summary>
+      <summary><span v-if="['REVIEWING', 'APPROVED', 'RUNNING', 'STOPPING'].includes(command.status)" class="loading-indicator" aria-hidden="true"></span><span class="command-summary-title">{{ command.purpose }}</span><span v-if="decidedByLabel(command.decidedBy, command.status)" class="command-decided">{{ decidedByLabel(command.decidedBy, command.status) }}</span><span class="command-status" :data-status="command.status">{{ labels[command.status] || command.status }}</span></summary>
       <header class="command-head">
         <strong>{{ command.shell }}</strong>
         <button type="button" class="command-inline-btn" :title="copiedKey === `cmd:${command.id}` ? '已复制命令' : '复制命令'" @click="copyText(`cmd:${command.id}`, command.command)">
           <UiIcon :name="copiedKey === `cmd:${command.id}` ? 'check' : 'copy'" :size="13" /><span>{{ copiedKey === `cmd:${command.id}` ? '已复制' : '复制命令' }}</span>
         </button>
       </header>
-      <p class="command-purpose">{{ command.purpose }}</p>
-      <pre class="command-source" aria-label="待执行命令"><code>{{ command.command }}</code></pre>
+      <pre class="command-source command-source-spaced" aria-label="待执行命令"><code>{{ command.command }}</code></pre>
       <div class="command-meta"><span>{{ command.directory }}</span><span>超时 {{ command.timeoutSeconds }} 秒<span v-if="command.exitCode !== null"> · 退出码 {{ command.exitCode }}</span></span></div>
       <p v-if="['REVIEWING', 'PENDING'].includes(command.status)" class="command-notice">批准后以本机权限运行，可修改文件或访问网络；等待计入任务超时。</p>
       <details v-if="command.stdout || command.stderr" :open="['RUNNING', 'STOPPING', 'FAILED', 'TIMED_OUT', 'OUTPUT_LIMIT'].includes(command.status)" class="command-output">
@@ -105,13 +143,16 @@ onUnmounted(() => { disposed = true; clearTimeout(copyTimer) })
             <button type="button" :class="{ active: streamMode(command.id) === 'stdout' }" @click="streams[command.id] = 'stdout'">stdout</button>
             <button type="button" :class="{ active: streamMode(command.id) === 'stderr' }" @click="streams[command.id] = 'stderr'">stderr</button>
           </div>
-          <input
-            v-model="queries[command.id]"
-            type="text"
-            class="command-output-filter"
-            placeholder="过滤输出行…"
-            aria-label="过滤命令输出"
-          />
+          <div class="command-filter-wrap">
+            <input
+              v-model="queries[command.id]"
+              type="text"
+              class="command-output-filter"
+              placeholder="过滤输出行…"
+              aria-label="过滤命令输出"
+            />
+            <button v-if="queries[command.id]" type="button" class="command-filter-clear" aria-label="清空过滤" @click="queries[command.id] = ''"><UiIcon name="close" :size="11" /></button>
+          </div>
           <button type="button" class="command-inline-btn" :class="{ active: wrapLines[command.id] }" @click="wrapLines[command.id] = !wrapLines[command.id]">换行</button>
           <button type="button" class="command-inline-btn" @click="copyText(`out:${command.id}`, combinedRaw(command))">
             <UiIcon :name="copiedKey === `out:${command.id}` ? 'check' : 'copy'" :size="12" /><span>{{ copiedKey === `out:${command.id}` ? '已复制' : '复制输出' }}</span>
@@ -128,7 +169,7 @@ onUnmounted(() => { disposed = true; clearTimeout(copyTimer) })
           已展开全部 {{ renderedOutput(command).totalLines }} 行
           <button type="button" class="command-expand-btn" @click="expanded[command.id] = false">收起至尾部</button>
         </div>
-        <pre tabindex="0" class="command-output-pre" :class="{ wrap: wrapLines[command.id] }" aria-label="终端输出内容">{{ renderedOutput(command).text || '（无匹配行）' }}</pre>
+        <pre :ref="el => setOutputRef(command.id, el)" tabindex="0" class="command-output-pre" :class="{ wrap: wrapLines[command.id], 'is-stderr': streamMode(command.id) === 'stderr' }" aria-label="终端输出内容" v-html="highlightedOutputHtml(command)"></pre>
       </details>
       <footer>
         <span role="status">{{ command.detail || (command.status === 'PENDING' ? '确认命令后允许本次执行。' : '') }}</span>
@@ -150,12 +191,16 @@ onUnmounted(() => { disposed = true; clearTimeout(copyTimer) })
   justify-content: space-between;
   gap: 8px;
 }
+.command-source-spaced {
+  margin-top: 12px;
+}
 .command-output-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 6px 0;
+  margin: 0 0 8px;
+  padding: 0 14px;
 }
 .command-stream-tabs {
   display: inline-flex;
@@ -164,39 +209,66 @@ onUnmounted(() => { disposed = true; clearTimeout(copyTimer) })
   overflow: hidden;
 }
 .command-stream-tabs button {
+  min-height: 24px;
+  height: 24px;
   border: none;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
-  padding: 3px 7px;
+  font-size: var(--font-caption);
+  padding: 0 8px;
   cursor: pointer;
 }
 .command-stream-tabs button.active {
   background: var(--accent-soft);
   color: var(--accent);
 }
-.command-output-filter {
+.command-filter-wrap {
+  position: relative;
   flex: 1;
   min-width: 120px;
+  display: flex;
+  align-items: center;
+}
+.command-output-filter {
+  width: 100%;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 24px 0 8px;
   border: 0.5px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: var(--font-caption);
+}
+.command-filter-clear {
+  position: absolute;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+}
+.command-filter-clear:hover {
+  color: var(--text);
+  background: var(--hover);
 }
 .command-inline-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
   height: 24px;
-  padding: 0 7px;
+  padding: 0 8px;
   border: 0.5px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-caption);
   cursor: pointer;
 }
 .command-inline-btn:hover,
@@ -209,16 +281,21 @@ onUnmounted(() => { disposed = true; clearTimeout(copyTimer) })
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 4px;
-  font-size: 11px;
+  padding: 0 14px 6px;
+  font-size: var(--font-caption);
   color: var(--muted);
 }
 .command-expand-btn {
+  min-height: 22px;
+  padding: 0 4px;
   border: none;
   background: transparent;
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--font-caption);
   cursor: pointer;
+}
+.command-output-pre.is-stderr {
+  color: var(--danger);
 }
 .command-output-pre.wrap {
   white-space: pre-wrap;

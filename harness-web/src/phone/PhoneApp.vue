@@ -65,7 +65,22 @@ const streamingByBot = ref<Record<string, StreamingReply>>({})
 // Chat state
 const timelineRef = ref<HTMLElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
+const composerInputRef = ref<HTMLTextAreaElement | null>(null)
 const composerText = ref('')
+function resizeComposer() {
+  const el = composerInputRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(120, Math.max(40, el.scrollHeight))}px`
+}
+watch(composerText, () => { void nextTick(resizeComposer) })
+function onPhoneKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (lightboxSrc.value) { event.preventDefault(); lightboxSrc.value = ''; return }
+  if (skillFilesModal.value) { event.preventDefault(); skillFilesModal.value = null; return }
+  if (openAppBundle.value) { event.preventDefault(); openAppBundle.value = null; return }
+  if (sheetOpen.value) { event.preventDefault(); sheetOpen.value = false }
+}
 const quoteEntry = ref<BotEntry | null>(null)
 const pendingAttachments = ref<UploadedAttachment[]>([])
 const uploadingFiles = ref(false)
@@ -103,9 +118,18 @@ const skillFilesModal = ref<{
 
 // Theme (3-way: system -> light -> dark)
 type ThemePref = 'system' | 'light' | 'dark'
+type HarnessThemeApi = {
+  preference?: string
+  colorScheme?: 'light' | 'dark'
+  setPreference: (v: ThemePref) => void
+  subscribe?: (fn: () => void) => () => void
+}
 function readThemePref(): ThemePref {
-  const api = (window as unknown as { harnessTheme?: { getPreference?: () => ThemePref } }).harnessTheme
-  return api?.getPreference?.() ?? 'system'
+  const api = (window as unknown as { harnessTheme?: HarnessThemeApi }).harnessTheme
+  const raw = api?.preference
+  if (raw === 'system' || raw === 'light' || raw === 'dark') return raw
+  if (api?.colorScheme === 'dark') return 'dark'
+  return raw ? 'light' : 'system'
 }
 const themePref = ref<ThemePref>(readThemePref())
 
@@ -145,12 +169,10 @@ function showError(message: string) {
 }
 
 function toggleTheme() {
-  const api = (window as unknown as {
-    harnessTheme?: { getPreference?: () => ThemePref; setPreference: (v: ThemePref) => void }
-  }).harnessTheme
+  const api = (window as unknown as { harnessTheme?: HarnessThemeApi }).harnessTheme
   if (!api) return
   const order: ThemePref[] = ['system', 'light', 'dark']
-  const cur = api.getPreference?.() ?? themePref.value
+  const cur = readThemePref()
   const next = order[(order.indexOf(cur) + 1) % order.length]
   api.setPreference(next)
   themePref.value = next
@@ -792,9 +814,14 @@ watch(openBotId, id => {
   void nextTick(() => scrollToBottom())
 })
 
+let unsubscribeTheme: (() => void) | undefined
+
 onMounted(() => {
   window.addEventListener('online', onOnlineChange)
   window.addEventListener('offline', onOnlineChange)
+  window.addEventListener('keydown', onPhoneKeydown)
+  const themeApi = (window as unknown as { harnessTheme?: HarnessThemeApi }).harnessTheme
+  unsubscribeTheme = themeApi?.subscribe?.(() => { themePref.value = readThemePref() })
   countdownTimer = setInterval(() => {
     if (stage.value === 'pairing' && pairInfo.value) updatePairCountdown()
   }, 1000)
@@ -807,12 +834,14 @@ onMounted(() => {
 onUnmounted(() => {
   disconnectSse()
   stopPairPolling()
+  unsubscribeTheme?.()
   if (countdownTimer) clearInterval(countdownTimer)
   if (tickTimer) clearInterval(tickTimer)
   if (errorToastTimer) clearTimeout(errorToastTimer)
   if (replyToastTimer) clearTimeout(replyToastTimer)
   window.removeEventListener('online', onOnlineChange)
   window.removeEventListener('offline', onOnlineChange)
+  window.removeEventListener('keydown', onPhoneKeydown)
 })
 </script>
 
@@ -1113,26 +1142,28 @@ onUnmounted(() => {
 
       <!-- Mobile Composer -->
       <footer class="phone-composer-wrap">
-        <button
-          v-if="!phoneAutoScroll && visibleEntries.length"
-          type="button"
-          class="phone-scroll-latest"
-          @click="jumpPhoneLatest"
-        >
-          回到最新 ↓
-        </button>
+        <Transition name="ui-pill">
+          <button
+            v-if="!phoneAutoScroll && visibleEntries.length"
+            type="button"
+            class="phone-scroll-latest"
+            @click="jumpPhoneLatest"
+          >
+            回到最新 ↓
+          </button>
+        </Transition>
 
         <div v-if="viewingMiniApp" class="phone-composer-strip">
-          <span>📱 正在查看《{{ viewingMiniApp.name }}》</span>
+          <span class="phone-strip-label"><UiIcon name="cube" :size="13" /> 正在查看《{{ viewingMiniApp.name }}》</span>
           <button type="button" aria-label="清除上下文" @click="viewingMiniApp = null">
-            <UiIcon name="close" :size="13" />
+            <UiIcon name="close" :size="14" />
           </button>
         </div>
 
         <div v-if="quoteEntry" class="phone-composer-strip">
           <span>引用：{{ quoteEntry.content.slice(0, 60) }}</span>
           <button type="button" aria-label="取消引用" @click="quoteEntry = null">
-            <UiIcon name="close" :size="13" />
+            <UiIcon name="close" :size="14" />
           </button>
         </div>
 
@@ -1166,9 +1197,11 @@ onUnmounted(() => {
             <UiIcon v-else name="paperclip" :size="17" />
           </button>
           <textarea
+            ref="composerInputRef"
             v-model="composerText"
             rows="1"
             :placeholder="activeStream ? '输入内容可排队发送，留空可点停止…' : `给 ${currentCard?.bot.name || 'Bot'} 发消息…`"
+            @input="resizeComposer"
           ></textarea>
           <button
             v-if="showPhoneStop"
@@ -1193,23 +1226,25 @@ onUnmounted(() => {
     </template>
 
     <!-- Bot Detail Bottom Sheet -->
-    <PhoneDetailSheet
-      v-if="sheetOpen && thread"
-      :thread="thread"
-      :tab="sheetTab"
-      :preview-file="previewFile"
-      :highlighted-playbook-id="highlightedPlaybookId"
-      @close="sheetOpen = false"
-      @update:tab="sheetTab = $event"
-      @clear-preview="previewFile = null"
-      @run-routine="runRoutine"
-      @toggle-routine="toggleRoutine"
-      @cancel-task="cancelTask"
-      @open-mini-app="openMiniApp"
-      @open-library-file="openLibraryFile"
-      @open-skill-files="openInstalledSkillFiles"
-      @open-lightbox="(src, alt) => { lightboxSrc = src; lightboxAlt = alt }"
-    />
+    <Transition name="phone-sheet">
+      <PhoneDetailSheet
+        v-if="sheetOpen && thread"
+        :thread="thread"
+        :tab="sheetTab"
+        :preview-file="previewFile"
+        :highlighted-playbook-id="highlightedPlaybookId"
+        @close="sheetOpen = false"
+        @update:tab="sheetTab = $event"
+        @clear-preview="previewFile = null"
+        @run-routine="runRoutine"
+        @toggle-routine="toggleRoutine"
+        @cancel-task="cancelTask"
+        @open-mini-app="openMiniApp"
+        @open-library-file="openLibraryFile"
+        @open-skill-files="openInstalledSkillFiles"
+        @open-lightbox="(src, alt) => { lightboxSrc = src; lightboxAlt = alt }"
+      />
+    </Transition>
 
     <BotSkillFilesModal
       v-if="skillFilesModal"
@@ -1221,26 +1256,32 @@ onUnmounted(() => {
     />
 
     <!-- Full-Screen Mobile Mini App Viewer -->
-    <PhoneMiniAppModal
-      v-if="openAppBundle"
-      :bundle="openAppBundle"
-      @close="openAppBundle = null"
-      @edit-in-chat="editMiniAppInChat"
-      @send-from-app="(prompt, appId) => sendMessage(prompt, { fromMiniApp: true, appId })"
-      @bundle-updated="openAppBundle = $event"
-      @refresh="refreshAll(false)"
-      @unauthorized="enterRemovedState"
-    />
+    <Transition name="ui-fade">
+      <PhoneMiniAppModal
+        v-if="openAppBundle"
+        :bundle="openAppBundle"
+        @close="openAppBundle = null"
+        @edit-in-chat="editMiniAppInChat"
+        @send-from-app="(prompt, appId) => sendMessage(prompt, { fromMiniApp: true, appId })"
+        @bundle-updated="openAppBundle = $event"
+        @refresh="refreshAll(false)"
+        @unauthorized="enterRemovedState"
+      />
+    </Transition>
 
     <!-- Image Lightbox -->
-    <div v-if="lightboxSrc" class="phone-lightbox" @click.self="lightboxSrc = ''">
-      <button type="button" class="phone-lightbox-close" aria-label="关闭预览" @click="lightboxSrc = ''">
-        <UiIcon name="close" :size="20" />
-      </button>
-      <img :src="lightboxSrc" :alt="lightboxAlt" />
-    </div>
+    <Transition name="ui-fade">
+      <div v-if="lightboxSrc" class="phone-lightbox" @click.self="lightboxSrc = ''">
+        <button type="button" class="phone-lightbox-close" aria-label="关闭预览" @click="lightboxSrc = ''">
+          <UiIcon name="close" :size="20" />
+        </button>
+        <img :src="lightboxSrc" :alt="lightboxAlt" />
+      </div>
+    </Transition>
 
     <!-- Error Toast -->
-    <div v-if="errorToast" class="phone-error-toast" role="alert">{{ errorToast }}</div>
+    <Transition name="ui-pill">
+      <div v-if="errorToast" class="phone-error-toast" role="alert">{{ errorToast }}</div>
+    </Transition>
   </div>
 </template>

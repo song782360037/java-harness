@@ -4,6 +4,7 @@
 .command-card { margin: 10px 0; border: 0.5px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); box-shadow: var(--card-shadow); }
 .command-card header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; background: var(--subtle); border-bottom: 0.5px solid var(--border); font-size: var(--font-caption); }
 .command-status { padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--muted); font-weight: 550; }
+.command-status[data-status="REVIEWING"], .command-status[data-status="APPROVED"], .command-status[data-status="RUNNING"], .command-status[data-status="STOPPING"] { color: var(--info); background: var(--info-bg); }
 .command-status[data-status="PENDING"], .command-status[data-status="TIMED_OUT"], .command-status[data-status="OUTPUT_LIMIT"] { color: var(--warning); background: var(--warning-bg); }
 .command-status[data-status="COMPLETED"] { color: var(--success); background: var(--success-bg); }
 .command-status[data-status="FAILED"], .command-status[data-status="INTERRUPTED"] { color: var(--danger); background: var(--danger-bg); }
@@ -15,7 +16,8 @@
 .command-output { border-top: 0.5px solid var(--border); }
 .command-output summary { padding: 11px 14px; color: var(--muted); cursor: pointer; font-size: var(--font-caption); }
 .command-output > div > span { padding: 0 14px; font-size: var(--font-caption); color: var(--muted); }
-.command-output pre { margin: 6px 0 12px; padding: 10px 14px; max-height: 280px; overflow: auto; font-size: var(--font-caption); line-height: 1.6; white-space: pre; color: var(--text); background: var(--subtle); }
+.command-output pre { margin: 6px 0 0; padding: 10px 14px 12px; max-height: 280px; overflow: auto; font-family: var(--font-mono); font-size: var(--font-caption); line-height: 1.62; white-space: pre; color: var(--text); background: var(--code-bg); border-top: 0.5px solid var(--border); }
+.command-output pre mark.command-highlight { background: color-mix(in srgb, var(--warning) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 .command-card footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-top: 0.5px solid var(--border); background: var(--subtle); }
 .command-card footer > span { color: var(--muted); font-size: var(--font-caption); flex: 1 1 200px; overflow-wrap: anywhere; }
 .command-card footer > div { display: flex; gap: 8px; }
@@ -24,7 +26,7 @@
 .command-card button.primary:disabled { background: var(--subtle); color: var(--faint); border-color: var(--border); }
 .command-details > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; font-size: var(--font-caption); list-style: none; }
 .command-details > summary::-webkit-details-marker { display: none; }
-.command-details > summary::before { content: '›'; font-size: var(--font-heading); color: var(--muted); }
+.command-details > summary::before { content: '›'; font-size: var(--font-heading); color: var(--muted); display: inline-block; transition: transform .16s cubic-bezier(.22, 1, .36, 1); }
 .command-details[open] > summary::before { transform: rotate(90deg); }
 .command-summary-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-status { flex-shrink: 0; }

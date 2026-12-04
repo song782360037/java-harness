@@ -35,12 +35,39 @@ const emit = defineEmits<{
 }>()
 
 const tab = ref<'files' | 'git'>(props.activeTab || 'files')
+const gitVisited = ref(tab.value === 'git')
 const gitPanel = ref<{ refresh(): Promise<void> }>()
-watch(() => props.activeTab, value => { if (value) tab.value = value })
+const bodyRef = ref<HTMLElement>()
+const splitPercent = ref(38)
+const splitDragging = ref(false)
+const wrapPreview = ref(false)
+watch(() => props.activeTab, value => {
+  if (value) {
+    tab.value = value
+    if (value === 'git') gitVisited.value = true
+  }
+})
 watch(() => props.sessionId, id => { if (!id && tab.value === 'git') selectTab('files') })
 function selectTab(next: 'files' | 'git') {
   tab.value = next
+  if (next === 'git') gitVisited.value = true
   emit('update:activeTab', next)
+}
+function startSplitResize(event: PointerEvent) {
+  splitDragging.value = true
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+function onSplitResizeMove(event: PointerEvent) {
+  if (!splitDragging.value || !bodyRef.value) return
+  const rect = bodyRef.value.getBoundingClientRect()
+  if (rect.height <= 0) return
+  const pct = ((event.clientY - rect.top) / rect.height) * 100
+  splitPercent.value = Math.max(18, Math.min(72, Math.round(pct)))
+}
+function stopSplitResize(event: PointerEvent) {
+  if (!splitDragging.value) return
+  splitDragging.value = false
+  try { (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId) } catch { /* ignore */ }
 }
 
 const MIN_WIDTH = 320
@@ -354,7 +381,8 @@ onUnmounted(() => {
     </header>
 
     <GitChangesPanel
-      v-if="tab === 'git' && sessionId"
+      v-if="gitVisited && sessionId"
+      v-show="tab === 'git'"
       ref="gitPanel"
       :session-id="sessionId"
       :workspace="workspace"
@@ -363,7 +391,7 @@ onUnmounted(() => {
       @worktree-changed="emit('worktreeChanged', $event)"
     />
 
-    <template v-else>
+    <div v-show="tab !== 'git' || !sessionId" class="explorer-files-view">
     <div class="explorer-search">
       <UiIcon name="search" :size="14" />
       <input v-model="search" type="text" placeholder="按文件名快速定位…" aria-label="过滤工作区文件" autocomplete="off" />
@@ -371,7 +399,7 @@ onUnmounted(() => {
       <button v-else-if="search" type="button" class="icon-button" aria-label="清空过滤" @click="search = ''"><UiIcon name="close" :size="13" /></button>
     </div>
 
-    <div class="explorer-body" :class="{ 'has-preview': !!activeFile }">
+    <div ref="bodyRef" class="explorer-body" :class="{ 'has-preview': !!activeFile }" :style="activeFile ? { '--split-pct': `${splitPercent}%` } : undefined">
       <div class="explorer-tree" role="tree" aria-label="目录树">
         <p v-if="!workspace" class="explorer-status">当前会话尚未绑定工作区。</p>
         <template v-else-if="search.trim()">
@@ -449,15 +477,41 @@ onUnmounted(() => {
         </template>
       </div>
 
-      <section v-if="activeFile" class="explorer-preview" aria-label="代码预览">
+      <div
+        v-if="activeFile"
+        class="explorer-split-handle"
+        :class="{ dragging: splitDragging }"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="调整目录树与预览区高度"
+        @pointerdown="startSplitResize"
+        @pointermove="onSplitResizeMove"
+        @pointerup="stopSplitResize"
+        @pointercancel="stopSplitResize"
+      ></div>
+
+      <section v-if="activeFile" class="explorer-preview" :class="{ 'is-loading': previewLoading && !!preview }" aria-label="代码预览">
         <header class="preview-header">
-          <div class="preview-meta">
-            <strong :title="activeFile.path">{{ activeFile.path.slice(activeFile.path.lastIndexOf('/') + 1) }}</strong>
-            <small :title="activeFile.path">{{ activeFile.path }}</small>
+          <div class="preview-header-top">
+            <div class="preview-meta">
+              <strong :title="activeFile.path">{{ activeFile.path.slice(activeFile.path.lastIndexOf('/') + 1) }}</strong>
+              <small :title="activeFile.path">{{ activeFile.path }}</small>
+            </div>
+            <span v-if="previewLoading && preview" class="loading-indicator" aria-label="正在加载文件"></span>
+            <button type="button" class="icon-button" aria-label="关闭代码预览" title="关闭预览" @click="activeFile = null; preview = null"><UiIcon name="close" :size="14" /></button>
           </div>
           <div class="preview-actions">
             <span v-if="preview" class="preview-badge">{{ activeLanguage.label }}</span>
             <span v-if="preview && !preview.binary" class="preview-stats">{{ preview.totalLines }} 行 · {{ formatFileSize(preview.size) }}</span>
+            <span class="preview-actions-spacer"></span>
+            <button
+              v-if="preview && !preview.binary"
+              type="button"
+              class="preview-action-btn"
+              :class="{ active: wrapPreview }"
+              title="切换自动换行"
+              @click="wrapPreview = !wrapPreview"
+            >换行</button>
             <button
               v-if="!mentionDisabled"
               type="button"
@@ -473,7 +527,6 @@ onUnmounted(() => {
               :title="copied ? '已复制' : '复制文件内容'"
               @click="copyPreview"
             ><UiIcon :name="copied ? 'check' : 'copy'" :size="14" /></button>
-            <button type="button" class="icon-button" aria-label="关闭代码预览" title="关闭预览" @click="activeFile = null; preview = null"><UiIcon name="close" :size="14" /></button>
           </div>
         </header>
 
@@ -485,7 +538,7 @@ onUnmounted(() => {
         </div>
         <div v-else-if="preview" class="preview-code-wrap">
           <p v-if="preview.truncated" class="preview-truncated">文件超过 256 KB，当前仅预览前段内容。</p>
-          <div class="code-viewer" tabindex="0">
+          <div class="code-viewer" :class="{ 'is-wrap': wrapPreview }" tabindex="0">
             <table>
               <tbody>
                 <tr v-for="(html, index) in highlightedLines" :key="index">
@@ -498,7 +551,7 @@ onUnmounted(() => {
         </div>
       </section>
     </div>
-    </template>
+    </div>
   </aside>
 </template>
 
@@ -508,17 +561,24 @@ onUnmounted(() => {
   align-items: center;
   gap: 4px;
 }
+.explorer-files-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .explorer-tab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 26px;
   height: 26px;
   padding: 0 9px;
   border: 0.5px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--font-caption);
   font-weight: 500;
   cursor: pointer;
 }
@@ -634,13 +694,27 @@ onUnmounted(() => {
 .explorer-tree {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: auto;
   padding: 2px 6px 10px;
 }
 .explorer-body.has-preview .explorer-tree {
-  flex: 0 0 38%;
-  min-height: 120px;
-  border-bottom: 0.5px solid var(--border);
+  flex: 0 0 var(--split-pct, 38%);
+  min-height: 96px;
+}
+.explorer-split-handle {
+  height: 5px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  background: var(--border);
+  background-clip: content-box;
+  padding: 2px 0;
+  touch-action: none;
+  transition: background-color .14s ease;
+}
+.explorer-split-handle:hover,
+.explorer-split-handle.dragging {
+  background: var(--accent);
+  padding: 1px 0;
 }
 .explorer-status {
   margin: 16px 10px;
@@ -749,6 +823,9 @@ onUnmounted(() => {
 .tree-row:focus-within .tree-mention {
   opacity: 1;
 }
+@media (hover: none) {
+  .tree-mention { opacity: 1; }
+}
 .tree-notice {
   padding: 5px 6px;
   font-size: 11px;
@@ -764,17 +841,27 @@ onUnmounted(() => {
   flex-direction: column;
   background: var(--code-bg);
 }
+.explorer-preview.is-loading .preview-code-wrap {
+  opacity: 0.55;
+  transition: opacity .14s ease;
+}
 .preview-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding: 8px 10px 8px 12px;
   border-bottom: 0.5px solid var(--border);
   background: var(--surface);
   flex-shrink: 0;
 }
+.preview-header-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .preview-meta {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -788,17 +875,25 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .preview-meta small {
-  font-size: 11px;
+  font-size: var(--font-caption);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .preview-actions {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+}
+.preview-actions-spacer {
+  flex: 1;
+}
+.preview-action-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .preview-actions .icon-button {
   width: 26px;
@@ -874,18 +969,26 @@ onUnmounted(() => {
   min-height: 0;
   overflow: auto;
   padding: 8px 0;
-  font-family: ui-monospace, 'Cascadia Code', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--font-caption);
   line-height: 1.62;
+  tab-size: 4;
 }
 .code-viewer table {
   width: 100%;
   border-collapse: collapse;
 }
+.code-viewer tr {
+  background: var(--code-bg);
+}
 .code-viewer tr:hover {
-  background: color-mix(in srgb, var(--hover) 65%, transparent);
+  background: color-mix(in srgb, var(--hover) 65%, var(--code-bg));
 }
 .line-no {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: inherit;
   width: 1%;
   min-width: 40px;
   padding: 0 10px 0 12px;
@@ -899,6 +1002,10 @@ onUnmounted(() => {
 .line-code {
   padding: 0 14px 0 10px;
   white-space: pre;
+}
+.code-viewer.is-wrap .line-code {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .line-code :deep(.tok-comment) {
   color: var(--faint);

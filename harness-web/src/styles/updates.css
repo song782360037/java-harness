@@ -13,7 +13,7 @@
 .update-notes-body strong { color: var(--text); font-weight: 600; }
 .update-notes-body code { color: var(--text); font-size: inherit; }
 .update-notes-body pre { margin: 12px 0; padding: 10px 12px; font-size: inherit; }
-.desktop-update-notice { position: fixed; z-index: 120; bottom: 24px; right: 24px; width: min(390px, calc(100vw - 48px)); padding: 18px 20px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); box-shadow: var(--popover-shadow); font-size: var(--font-caption); line-height: 1.7; }
-.desktop-update-notice > strong { display: block; font-weight: 550; }
-.desktop-update-notice > p { color: var(--danger); margin: 8px 0; }
+.desktop-update-notice { position: fixed; z-index: 120; top: 64px; right: 24px; width: min(390px, calc(100vw - 48px)); padding: 16px 18px; border: 0.5px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); box-shadow: var(--popover-shadow); font-size: var(--font-caption); line-height: 1.7; }
+.desktop-update-notice > strong { display: block; font-size: var(--font-body); font-weight: 560; }
+.desktop-update-notice > .dialog-error { margin: 10px 0 0; }
 .update-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

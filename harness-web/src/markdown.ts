@@ -1,14 +1,49 @@
 import MarkdownIt from 'markdown-it'
 
+const FENCE_LANG_ALIASES: Record<string, string> = {
+  java: 'java', kt: 'java', kotlin: 'java',
+  ts: 'ts', tsx: 'ts', typescript: 'ts',
+  js: 'js', jsx: 'js', mjs: 'js', cjs: 'js', javascript: 'js',
+  vue: 'vue', css: 'css', scss: 'css', less: 'css',
+  json: 'json', jsonc: 'json',
+  yml: 'yaml', yaml: 'yaml', toml: 'yaml', ini: 'yaml', properties: 'yaml',
+  sql: 'sql', md: 'markdown', markdown: 'markdown',
+  sh: 'shell', bash: 'shell', zsh: 'shell', shell: 'shell', ps1: 'shell', powershell: 'shell', dockerfile: 'shell',
+  py: 'python', python: 'python',
+  go: 'go', golang: 'go',
+  rs: 'rust', rust: 'rust',
+}
+
+export type CodeLineHighlighter = (line: string, langId: string) => string
+
 const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true })
 markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
   tokens[index]!.attrSet('target', '_blank')
   tokens[index]!.attrSet('rel', 'noopener noreferrer')
   return renderer.renderToken(tokens, index, options)
 }
+markdown.renderer.rules.table_open = (tokens, index, options, _env, renderer) =>
+  `<div class="md-table-wrap">${renderer.renderToken(tokens, index, options)}`
+markdown.renderer.rules.table_close = (tokens, index, options, _env, renderer) =>
+  `${renderer.renderToken(tokens, index, options)}</div>`
+markdown.renderer.rules.fence = (tokens, index, _options, env) => {
+  const token = tokens[index]!
+  const rawLang = (token.info || '').trim().split(/\s+/)[0] || ''
+  const cleanLang = rawLang.replace(/[^a-z0-9_+#.-]/gi, '')
+  const langId = FENCE_LANG_ALIASES[cleanLang.toLowerCase()] || 'text'
+  const highlightLine = (env as { highlightLine?: CodeLineHighlighter } | undefined)?.highlightLine
+  const lines = token.content.replace(/\n$/, '').split('\n')
+  const highlighted = !highlightLine || langId === 'text'
+    ? markdown.utils.escapeHtml(token.content)
+    : `${lines.map(line => highlightLine(line, langId)).join('\n')}${token.content.endsWith('\n') ? '\n' : ''}`
+  const langClass = cleanLang ? ` class="language-${markdown.utils.escapeHtml(cleanLang)}"` : ''
+  const label = markdown.utils.escapeHtml(cleanLang || 'code')
+  return `<div class="md-code-block"><div class="md-code-bar"><span class="md-code-lang">${label}</span><button type="button" class="md-code-copy" aria-label="复制代码">复制</button></div><pre><code${langClass}>${highlighted}</code></pre></div>\n`
+}
 // External image URLs in model output are shown as text; rendering never fetches them.
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(`[图片：${tokens[index]?.content || '未命名'}]`)
-export const renderMarkdown = (content: string) => markdown.render(content)
+export const renderMarkdown = (content: string, highlightLine?: CodeLineHighlighter) =>
+  markdown.render(content, highlightLine ? { highlightLine } : {})
 
 const RELEASE_NOTE_TAGS = new Set([
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6',

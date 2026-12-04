@@ -157,6 +157,7 @@ onUnmounted(() => {
       <span v-else-if="view?.enabled && isDirty" class="worktree-pill-dirty">{{ view.status?.dirtyCount }}</span>
     </button>
 
+    <Transition name="ui-pop">
     <div v-if="open && view" class="worktree-popover" role="dialog" aria-label="Git Worktree 隔离管理">
       <template v-if="view.enabled && view.worktree">
         <div class="worktree-popover-head">
@@ -165,7 +166,7 @@ onUnmounted(() => {
             <strong>Worktree 隔离中</strong>
           </div>
           <button type="button" class="icon-button" :disabled="loading || busy" aria-label="刷新 Worktree 状态" title="刷新状态" @click="emit('refresh')">
-            <UiIcon name="refresh" :size="14" />
+            <UiIcon :class="{ 'is-spinning': loading }" name="refresh" :size="14" />
           </button>
         </div>
 
@@ -251,6 +252,7 @@ onUnmounted(() => {
         </form>
       </template>
     </div>
+    </Transition>
   </div>
 </template>
 
@@ -315,11 +317,13 @@ onUnmounted(() => {
   right: 0;
   width: 340px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
   padding: 14px;
   border: 0.5px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.14));
+  box-shadow: var(--popover-shadow);
   z-index: 60;
   display: flex;
   flex-direction: column;
@@ -397,6 +401,8 @@ onUnmounted(() => {
   justify-content: center;
   width: 24px;
   height: 24px;
+  min-height: 24px;
+  padding: 0;
   border: 0.5px solid var(--border);
   border-radius: 6px;
   background: var(--subtle);
@@ -416,6 +422,7 @@ onUnmounted(() => {
 }
 .worktree-secondary-button {
   width: 100%;
+  min-height: 30px;
   height: 30px;
   padding: 0 10px;
   border: 0.5px solid color-mix(in srgb, var(--accent) 34%, var(--border));
@@ -482,17 +489,21 @@ onUnmounted(() => {
 }
 .worktree-primary-button,
 .worktree-danger-button {
+  min-height: 32px;
   height: 32px;
   padding: 0 12px;
   border-radius: var(--radius-md);
-  font-size: 12.5px;
+  font-size: var(--font-caption);
   font-weight: 500;
   cursor: pointer;
 }
 .worktree-primary-button {
   border: none;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
+}
+.is-spinning {
+  animation: spin .8s linear infinite;
 }
 .worktree-primary-button:disabled,
 .worktree-danger-button:disabled {

@@ -598,6 +598,10 @@
 
 .startup-splash.is-skipping .splash-backdrop,
 .startup-splash.is-skipping .prism-door,
+.startup-splash.is-skipping .prism-seam-beam,
+.startup-splash.is-skipping .splash-prism-frame,
+.startup-splash.is-skipping .splash-terminal-hud,
+.startup-splash.is-skipping .splash-skip-hint,
 .startup-splash.is-skipping .splash-center,
 .startup-splash.is-skipping .splash-canvas,
 .startup-splash.is-skipping .splash-orbital-rings {
@@ -770,10 +774,10 @@
   width: 100%;
   border-radius: var(--radius-md);
   overflow: hidden;
-  border: 0.5px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  border: 0.5px solid color-mix(in srgb, var(--accent) 24%, var(--border));
   background:
-    radial-gradient(64% 64% at 50% 48%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 72%),
-    linear-gradient(155deg, #171d1a, #101412);
+    radial-gradient(64% 64% at 50% 48%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 72%),
+    linear-gradient(155deg, color-mix(in srgb, var(--brand-ink) 72%, #111413), color-mix(in srgb, var(--brand-ink) 45%, #0c0f0e));
   display: grid;
   place-items: center;
 }
@@ -784,8 +788,8 @@
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: rgba(37, 42, 40, .94);
-  border: 0.5px solid rgba(141, 217, 182, .45);
+  background: color-mix(in srgb, var(--brand-ink) 86%, #141816);
+  border: 0.5px solid color-mix(in srgb, var(--brand-jade) 48%, transparent);
   box-shadow: 0 6px 16px rgba(0, 0, 0, .42), 0 0 18px color-mix(in srgb, var(--accent) 32%, transparent);
   display: grid;
   place-items: center;
@@ -805,7 +809,7 @@
 .thumb-orbital .thumb-ring {
   position: absolute;
   border-radius: 50%;
-  border: 1px dashed rgba(141, 217, 182, .42);
+  border: 1px dashed color-mix(in srgb, var(--brand-jade) 46%, transparent);
 }
 
 .thumb-orbital .thumb-ring-a {
@@ -818,15 +822,20 @@
   width: 52px;
   height: 52px;
   border-style: solid;
-  border-color: rgba(141, 217, 182, .65) transparent rgba(245, 244, 238, .35) transparent;
+  border-color: color-mix(in srgb, var(--brand-jade) 70%, transparent) transparent rgba(245, 244, 238, .35) transparent;
   animation: splash-spin-ccw 10s linear infinite;
+}
+
+.is-muted .thumb-orbital .thumb-ring-a,
+.is-muted .thumb-orbital .thumb-ring-b {
+  animation-play-state: paused;
 }
 
 /* 缩略图 2：棱镜开幕 */
 .thumb-prism {
   background:
-    linear-gradient(120deg, transparent 22%, rgba(141, 217, 182, .22) 48%, rgba(124, 182, 247, .2) 56%, transparent 78%),
-    linear-gradient(155deg, #171d1a, #101412);
+    linear-gradient(120deg, transparent 22%, color-mix(in srgb, var(--brand-jade) 24%, transparent) 48%, color-mix(in srgb, var(--accent) 22%, transparent) 56%, transparent 78%),
+    linear-gradient(155deg, color-mix(in srgb, var(--brand-ink) 72%, #111413), color-mix(in srgb, var(--brand-ink) 45%, #0c0f0e));
 }
 
 .thumb-prism .thumb-seam {
@@ -834,8 +843,8 @@
   inset: 0 auto 0 50%;
   width: 1.5px;
   transform: translateX(-50%);
-  background: linear-gradient(180deg, transparent, #8dd9b6 45%, #e8fff3 50%, #8dd9b6 55%, transparent);
-  box-shadow: 0 0 14px rgba(141, 217, 182, .7);
+  background: linear-gradient(180deg, transparent, var(--brand-jade) 45%, #ffffff 50%, var(--brand-jade) 55%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--brand-jade) 70%, transparent);
 }
 
 .thumb-prism .thumb-diamond {
@@ -843,16 +852,16 @@
   width: 48px;
   height: 48px;
   border-radius: 10px;
-  border: 1px solid rgba(141, 217, 182, .42);
+  border: 1px solid color-mix(in srgb, var(--brand-jade) 45%, transparent);
   transform: rotate(45deg);
 }
 
 /* 缩略图 3：极客终端 */
 .thumb-terminal {
   background:
-    linear-gradient(to right, rgba(141, 217, 182, .08) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(141, 217, 182, .08) 1px, transparent 1px),
-    linear-gradient(155deg, #151b18, #0e1311);
+    linear-gradient(to right, color-mix(in srgb, var(--brand-jade) 10%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--brand-jade) 10%, transparent) 1px, transparent 1px),
+    linear-gradient(155deg, color-mix(in srgb, var(--brand-ink) 68%, #101412), color-mix(in srgb, var(--brand-ink) 40%, #0b0e0d));
   background-size: 16px 16px, 16px 16px, 100% 100%;
 }
 
@@ -860,8 +869,8 @@
   position: absolute;
   inset: 24% 0 auto 0;
   height: 1.5px;
-  background: linear-gradient(90deg, transparent, #8dd9b6, transparent);
-  box-shadow: 0 0 10px rgba(141, 217, 182, .7);
+  background: linear-gradient(90deg, transparent, var(--brand-jade), transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--brand-jade) 72%, transparent);
 }
 
 .thumb-terminal .thumb-bars {
@@ -877,10 +886,10 @@
 .thumb-terminal .thumb-bars i {
   height: 3px;
   border-radius: 99px;
-  background: rgba(141, 217, 182, .52);
+  background: color-mix(in srgb, var(--brand-jade) 54%, transparent);
 }
 
-.thumb-terminal .thumb-bars i:nth-child(1) { width: 32%; background: #8dd9b6; }
+.thumb-terminal .thumb-bars i:nth-child(1) { width: 32%; background: var(--brand-jade); }
 .thumb-terminal .thumb-bars i:nth-child(2) { width: 22%; opacity: .55; }
 .thumb-terminal .thumb-bars i:nth-child(3) { margin-left: auto; width: 16%; opacity: .75; }
 

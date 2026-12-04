@@ -15,7 +15,7 @@ export const workspaceIcons = [
   { value: 'star', label: '星星' }, { value: 'music', label: '音乐' }, { value: 'heart', label: '爱心' },
   { value: 'globe', label: '地球' }, { value: 'terminal', label: '终端' }, { value: 'gamepad', label: '游戏' },
 ]
-export const workspaceColors = ['#4b705b', '#549c70', '#377ff0', '#f5b238', '#f25555', '#dd4d95', '#6655ee', '#f5c840', '#f08336', '#4fb4a5', '#398bff', '#8e8c99', '#202a3b', '#b399ff', '#7db39b']
+export const workspaceColors = ['#4b705b', '#549c70', '#377ff0', '#f5b238', '#f25555', '#dd4d95', '#6655ee', '#f5c840', '#f08336', '#4fb4a5', '#398bff', '#8e8c99', '#5b7396', '#b399ff', '#7db39b']
 // 展示旧单目录路径和任务保存的多目录快照。
 export function workspaceDirectories(value: string): string[] {
   if (!value) return []

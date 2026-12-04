@@ -17,6 +17,8 @@ const slow = ref(false)
 let slowTimer: number | undefined
 const heatScroll = ref<HTMLElement>()
 const error = ref('')
+const activeBarTip = ref('')
+const activeHeatTip = ref('')
 const total = computed(() => stats.value ? stats.value.totals.inputTokens + stats.value.totals.outputTokens : 0)
 const botTotalsSum = (t?: BotUsageTotals | null) => (t ? t.inputTokens + t.outputTokens : 0)
 const chart = computed(() => chartBars(stats.value ?? { days: [], hours: [] }))
@@ -90,24 +92,25 @@ onBeforeUnmount(() => window.clearTimeout(slowTimer))
         <div><span>缓存命中</span><strong>{{ percent(cacheRate(stats.totals)) }}</strong><small>{{ compactTokens(stats.totals.cachedTokens) }}</small></div>
         <div><span>模型调用</span><strong>{{ number(stats.totals.calls) }}</strong></div>
       </div>
-      <div class="usage-heading-row"><h2 class="usage-heading">{{ rangeLabel }} · {{ { hour: '每小时用量', day: '每日用量', month: '每月用量' }[chart.unit] }}</h2><span>峰值 {{ compactTokens(peak) }} tokens</span></div>
+      <div class="usage-heading-row"><h2 class="usage-heading">{{ rangeLabel }} · {{ { hour: '每小时用量', day: '每日用量', month: '每月用量' }[chart.unit] }}</h2><span>{{ activeBarTip || `峰值 ${compactTokens(peak)} tokens` }}</span></div>
       <div class="usage-chart-legend" aria-label="用量来源"><span v-for="source in activeSources" :key="source.id"><i :style="{ background: color(source.id) }" aria-hidden="true" />{{ source.label }}</span></div>
-      <div class="usage-chart" role="list" aria-label="所选周期用量趋势">
-        <div v-for="bar in bars" :key="bar.date" class="usage-bar" role="listitem" :title="barLabel(bar.date, bar.tokens)" :aria-label="barLabel(bar.date, bar.tokens)">
+      <div class="usage-chart" :class="{ 'is-empty': peak === 0 }" role="list" aria-label="所选周期用量趋势" @mouseleave="activeBarTip = ''">
+        <p v-if="peak === 0" class="usage-chart-empty">所选时间范围内暂无用量记录</p>
+        <div v-else v-for="bar in bars" :key="bar.date" class="usage-bar" role="listitem" tabindex="0" :title="barLabel(bar.date, bar.tokens)" :aria-label="barLabel(bar.date, bar.tokens)" @mouseenter="activeBarTip = barLabel(bar.date, bar.tokens)" @focus="activeBarTip = barLabel(bar.date, bar.tokens)" @blur="activeBarTip = ''">
           <div class="usage-stack" :style="{ height: `${dayTotal(bar) / Math.max(1, peak) * 100}%` }">
             <span v-for="source in stats.sources" v-show="bar.tokens[source.id]" :key="source.id" :style="{ flexGrow: bar.tokens[source.id] ?? 0, background: color(source.id) }" />
           </div>
         </div>
       </div>
       <div class="usage-axis" :class="{ hourly: chart.unit === 'hour' }" aria-hidden="true"><span v-for="label in axisLabels" :key="label.text" :style="label.column ? { gridColumn: label.column } : undefined">{{ label.text }}</span></div>
-      <div class="usage-heading-row"><h2 class="usage-heading">近一年每日用量</h2><span>{{ stats.heatmap.zone }}</span></div>
-      <div class="usage-heatmap">
+      <div class="usage-heading-row"><h2 class="usage-heading">近一年每日用量</h2><span>{{ activeHeatTip || stats.heatmap.zone }}</span></div>
+      <div class="usage-heatmap" @mouseleave="activeHeatTip = ''">
         <div ref="heatScroll" class="heat-scroll">
           <div class="heat-grid" role="img" :aria-label="heatLabel" :style="{ '--weeks': weeks.length }">
             <span aria-hidden="true" /><span v-for="(day, index) in weekdays" :key="index" class="heat-weekday" aria-hidden="true">{{ day }}</span>
             <template v-for="week in weeks" :key="week.days[0].date">
               <span class="heat-month" aria-hidden="true">{{ week.month }}</span>
-              <i v-for="day in week.days" :key="day.date" :class="`level-${day.level}`" :title="`${day.date}：${compactTokens(day.tokens)} tokens`" />
+              <i v-for="day in week.days" :key="day.date" :class="`level-${day.level}`" :title="`${day.date}：${compactTokens(day.tokens)} tokens`" @mouseenter="activeHeatTip = `${day.date}：${compactTokens(day.tokens)} tokens`" />
               <span v-for="pad in 7 - week.days.length" :key="`pad-${pad}`" aria-hidden="true" />
             </template>
           </div>
@@ -151,7 +154,7 @@ onBeforeUnmount(() => window.clearTimeout(slowTimer))
           </span>
         </div>
         <div class="usage-table-wrap">
-          <table class="usage-table">
+          <table class="usage-table usage-table-bots">
             <thead>
               <tr>
                 <th scope="col">成员</th>

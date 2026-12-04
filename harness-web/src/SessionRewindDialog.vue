@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, type Run, type SessionRewindResult } from './api'
 import { countRewindRuns } from './sessionHistory'
 
@@ -22,6 +22,13 @@ const inclusive = ref(true)
 const revertFiles = ref(props.hasWorkspace)
 const busy = ref(false)
 const error = ref('')
+let closeTimer: ReturnType<typeof setTimeout> | undefined
+function onDialogClose() {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (reduced) { emit('close'); return }
+  clearTimeout(closeTimer)
+  closeTimer = setTimeout(() => emit('close'), 160)
+}
 
 const removedCount = computed(() => countRewindRuns(props.runs, props.targetRun.id, inclusive.value))
 
@@ -45,10 +52,11 @@ async function confirm() {
 }
 
 onMounted(() => dialog.value?.showModal())
+onUnmounted(() => clearTimeout(closeTimer))
 </script>
 
 <template>
-  <dialog ref="dialog" class="rename-dialog rewind-dialog" aria-labelledby="rewind-heading" @close="emit('close')" @keydown.esc.stop @cancel="busy && $event.preventDefault()">
+  <dialog ref="dialog" class="rename-dialog rewind-dialog" aria-labelledby="rewind-heading" @close="onDialogClose" @click="$event.target === dialog && !busy && dialog?.close()" @keydown.esc.stop @cancel="busy && $event.preventDefault()">
     <form @submit.prevent="confirm">
       <h2 id="rewind-heading">回退到此检查点</h2>
       <p class="dialog-note">检查点提问：<strong>{{ targetRun.prompt.slice(0, 80) }}{{ targetRun.prompt.length > 80 ? '…' : '' }}</strong></p>
@@ -89,11 +97,21 @@ onMounted(() => dialog.value?.showModal())
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 9px 11px;
+  padding: 10px 12px;
   border: 0.5px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--subtle);
   cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+}
+.rewind-radio:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+.rewind-radio:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .rewind-radio input {
   margin-top: 3px;
@@ -102,19 +120,21 @@ onMounted(() => dialog.value?.showModal())
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12.5px;
+  font-size: var(--font-caption);
+  overflow-wrap: anywhere;
 }
 .rewind-radio small {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-caption);
 }
 .rewind-checkbox {
   display: flex;
   align-items: flex-start;
   gap: 7px;
   margin-bottom: 12px;
-  font-size: 12.5px;
+  font-size: var(--font-caption);
   color: var(--text);
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .rewind-checkbox input {

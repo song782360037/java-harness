@@ -31,7 +31,12 @@
 .flow-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .flow-title > .flow-actions { flex-shrink: 0; flex-wrap: nowrap; }
 .flow-main > .dialog-error { margin: 0; }
-.flow-canvas { overflow: auto; padding: 18px; flex-shrink: 0; border: 0.5px solid var(--border); border-radius: var(--radius-lg); background-color: var(--surface); background-image: radial-gradient(color-mix(in srgb, var(--border-strong) 62%, transparent) .8px, transparent .8px); background-size: 22px 22px; box-shadow: var(--card-shadow); }
+.flow-canvas { position: relative; overflow: auto; max-height: clamp(260px, 54dvh, 520px); padding: 18px; flex-shrink: 0; border: 0.5px solid var(--border); border-radius: var(--radius-lg); background-color: var(--surface); background-image: radial-gradient(color-mix(in srgb, var(--border-strong) 62%, transparent) .8px, transparent .8px); background-size: 22px 22px; box-shadow: var(--card-shadow); }
+.flow-diagram-shell { position: relative; min-width: fit-content; }
+.flow-zoom-controls { position: sticky; top: 0; left: 0; z-index: 4; display: inline-flex; align-items: center; gap: 2px; margin-bottom: 10px; padding: 2px; border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--header-bg); backdrop-filter: blur(8px); box-shadow: var(--card-shadow); font-size: var(--font-caption); color: var(--muted); }
+.flow-zoom-controls button { min-height: 24px; height: 24px; padding: 0 7px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--font-caption); }
+.flow-zoom-controls span { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
+.flow-diagram-scale { margin: 0 auto; }
 .flow-revise { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--composer-shadow); transition: border-color .16s ease, box-shadow .16s ease; }
 .flow-revise:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring), var(--composer-shadow); }
 .flow-revise textarea { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font: inherit; line-height: 1.6; padding: 6px 0; }
@@ -43,15 +48,19 @@
 .flow-lane.human { background: color-mix(in srgb, var(--warning-bg) 55%, var(--surface)); }
 .flow-lane > span { position: absolute; left: 14px; top: 13px; font-size: var(--font-caption); font-weight: 600; color: var(--faint); }
 .flow-lane.human > span { color: var(--warning); }
-.flow-edge path { fill: none; stroke: var(--faint); stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; opacity: 0.7; }
-.flow-edge .flow-arrow { fill: var(--faint); stroke-width: 1; }
+.flow-edge path { fill: none; stroke: var(--faint); stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; opacity: 0.7; transition: stroke .16s ease, opacity .16s ease, stroke-width .16s ease; }
+.flow-edge .flow-arrow { fill: var(--faint); stroke-width: 1; transition: fill .16s ease, opacity .16s ease; }
+.flow-edge.highlighted path { stroke: var(--accent); stroke-width: 2; opacity: 1; }
+.flow-edge.highlighted .flow-arrow { fill: var(--accent); opacity: 1; }
+.flow-edge.dimmed path, .flow-edge.dimmed .flow-arrow { opacity: 0.22; }
 .flow-edge.back path:not(.flow-arrow) { stroke-dasharray: 4 4; }
-.flow-edge-label { position: absolute; transform: translate(-50%, -50%); padding: 0 7px; border: 0.5px solid var(--border-strong); border-radius: 20px; background: var(--surface); color: var(--muted); font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.flow-edge-label { position: absolute; transform: translate(-50%, -50%); padding: 0 7px; border: 0.5px solid var(--border-strong); border-radius: 20px; background: var(--surface); color: var(--muted); font-size: var(--font-caption); line-height: 18px; white-space: nowrap; pointer-events: none; transition: border-color .16s ease, color .16s ease, background-color .16s ease; }
+.flow-edge-label.highlighted { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .flow-node { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 12px; text-align: left; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); box-sizing: border-box; min-height: 0; font: inherit; box-shadow: var(--card-shadow); transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
-.flow-node strong { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
+.flow-node strong { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--font-body); font-weight: 600; }
 .flow-node strong > .ui-icon { flex-shrink: 0; color: var(--faint); }
 .flow-node strong > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.flow-node small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 11px; line-height: 1.45; color: var(--muted); }
+.flow-node small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: var(--font-caption); line-height: 1.45; color: var(--muted); }
 .flow-node.trigger { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, var(--accent-soft)); }
 .flow-node.trigger strong > .ui-icon { color: var(--accent); }
 .flow-node.human { border-color: color-mix(in srgb, var(--warning) 55%, var(--surface)); }
@@ -102,7 +111,7 @@ button.flow-node.trigger:hover:not(:disabled) { background: var(--accent-soft); 
 .flows-page { container-type: inline-size; }
 @container (max-width: 1360px) {
   .flows-body { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); grid-template-rows: auto minmax(0, 1fr); }
-  .flow-list { grid-column: 1 / -1; flex-direction: row; overflow-x: auto; padding: 12px 24px; border-right: 0; border-bottom: 0.5px solid var(--border); }
+  .flow-list { grid-column: 1 / -1; flex-direction: row; overflow-x: auto; padding: 12px 24px; border-right: 0; border-bottom: 0.5px solid var(--border); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
   .flow-list-item { flex-direction: row; align-items: center; gap: 8px; width: auto; flex-shrink: 0; padding: 8px 13px; }
   .flow-list-item.inbox { margin-bottom: 0; }
   .flow-list-item strong { flex: none; }

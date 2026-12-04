@@ -107,22 +107,22 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
   <section v-if="timeline.items.length || active || error" class="run-process" aria-label="执行过程">
     <button type="button" class="process-toggle" :aria-expanded="open" :aria-controls="`process-${run.id}`" @click="userOpen = !open">
       <span v-if="active" class="loading-indicator"></span>
-      <UiIcon :name="open ? 'down' : 'chevron'" :size="13" />
+      <UiIcon class="process-chevron" :class="{ open }" name="chevron" :size="13" />
       <span>{{ summary }}</span>
     </button>
     <p v-if="error" class="process-error" role="alert">{{ error }} <button type="button" @click="load">重试</button></p>
     <div v-if="open" :id="`process-${run.id}`" class="process-body">
       <template v-for="item in visibleItems" :key="item.key">
         <details v-if="item.kind === 'reasoning'" class="process-reasoning" :open="item.live">
-          <summary><UiIcon name="reasoning" :size="13" /><span>{{ item.live ? '正在思考…' : `思考了 ${formatDuration(item.seconds)}` }}</span></summary>
+          <summary><UiIcon name="reasoning" :size="13" /><span>{{ item.live ? '正在思考…' : `思考了 ${formatDuration(item.seconds)}` }}</span><UiIcon class="detail-chevron" name="chevron" :size="12" /></summary>
           <p>{{ item.text }}</p>
         </details>
         <MarkdownContent v-else-if="item.kind === 'text'" class="process-text" :content="item.text" />
         <details v-else-if="item.kind === 'explore'" class="process-group">
-          <summary><span v-if="item.tools.some(isBusy)" class="loading-indicator"></span><UiIcon v-else name="search" :size="13" /><span>{{ exploreSummary(item.tools) }}</span></summary>
+          <summary><span v-if="item.tools.some(isBusy)" class="loading-indicator"></span><UiIcon v-else name="search" :size="13" /><span>{{ exploreSummary(item.tools) }}</span><UiIcon class="detail-chevron" name="chevron" :size="12" /></summary>
           <div class="process-group-items">
             <details v-for="tool in item.tools" :key="tool.callId" class="process-tool">
-              <summary><UiIcon :name="toolLabel(tool).icon" :size="13" /><span>{{ toolLabel(tool).verb }}</span><code v-if="toolLabel(tool).target" :title="toolLabel(tool).target">{{ toolLabel(tool).target }}</code><span v-if="statusLabels[tool.status]" class="tool-status" :class="tool.status.toLowerCase()">{{ statusLabels[tool.status] }}</span></summary>
+              <summary><UiIcon :name="toolLabel(tool).icon" :size="13" /><span>{{ toolLabel(tool).verb }}</span><code v-if="toolLabel(tool).target" :title="toolLabel(tool).target">{{ toolLabel(tool).target }}</code><span v-if="statusLabels[tool.status]" class="tool-status" :class="tool.status.toLowerCase()">{{ statusLabels[tool.status] }}</span><UiIcon class="detail-chevron" name="chevron" :size="12" /></summary>
               <pre>{{ tool.output || '等待工具结果…' }}</pre>
             </details>
           </div>
@@ -134,6 +134,7 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
             <span v-if="statusLabels[item.tool.status]" class="tool-status" :class="item.tool.status.toLowerCase()">{{ statusLabels[item.tool.status] }}</span>
             <button v-if="isActive(childOf(item.tool)!.run)" type="button" class="subagent-stop" :disabled="stopping[childOf(item.tool)!.run.id] || childOf(item.tool)!.run.status === 'CANCELLING'" @click.stop.prevent="stopChild(childOf(item.tool)!)">停止</button>
             <small v-else-if="duration(item.tool) > 1">{{ formatDuration(duration(item.tool)) }}</small>
+            <UiIcon class="detail-chevron" name="chevron" :size="12" />
           </summary>
           <div class="subagent-body">
             <RunTimeline :run="childOf(item.tool)!.run" :revision="childRevision(childOf(item.tool)!)" />
@@ -147,6 +148,7 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
             <span>{{ toolLabel(item.tool).verb }}</span><code v-if="toolLabel(item.tool).target" :title="toolLabel(item.tool).target">{{ toolLabel(item.tool).target }}</code>
             <span v-if="statusLabels[item.tool.status]" class="tool-status" :class="item.tool.status.toLowerCase()">{{ statusLabels[item.tool.status] }}</span>
             <small v-if="duration(item.tool) > 1">{{ formatDuration(duration(item.tool)) }}</small>
+            <UiIcon class="detail-chevron" name="chevron" :size="12" />
           </summary>
           <template v-if="toolLabel(item.tool).raw"><strong>参数</strong><pre>{{ formatRawArguments(item.tool) }}</pre><strong>结果</strong></template>
           <pre>{{ item.tool.output || (isBusy(item.tool) ? '等待工具结果…' : '无输出') }}</pre>
@@ -155,7 +157,7 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
       <button v-if="condensed.hidden" type="button" class="process-more" @click="showBrief = !showBrief">{{ showBrief ? '收起简短思考' : `显示 ${condensed.hidden} 段简短思考` }}</button>
     </div>
   </section>
-  <MarkdownContent v-if="timeline.answer" :content="timeline.answer" />
+  <MarkdownContent v-if="timeline.answer" :content="timeline.answer" :streaming="active" />
 </template>
 
 <style scoped>
@@ -173,7 +175,13 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
 .run-process { margin-bottom: 16px; font-size: var(--font-caption); color: var(--muted); }
 .process-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 10px 4px 8px; border: 0.5px solid transparent; background: color-mix(in srgb, var(--subtle) 65%, transparent); color: var(--muted); font-size: var(--font-caption); font-weight: 500; border-radius: 999px; }
 .process-toggle:hover { color: var(--text); background: var(--subtle); border-color: var(--border); }
-.process-body { margin: 8px 0 0 11px; padding-left: 14px; border-left: 1.5px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.process-chevron { transition: transform .18s cubic-bezier(.22, 1, .36, 1); }
+.process-chevron.open { transform: rotate(90deg); }
+.detail-chevron { margin-left: auto; color: var(--faint); opacity: .55; transition: transform .16s cubic-bezier(.22, 1, .36, 1), opacity .14s ease; }
+summary:hover .detail-chevron { opacity: 1; }
+details[open] > summary .detail-chevron { transform: rotate(90deg); opacity: .85; }
+summary small + .detail-chevron, summary .subagent-stop + .detail-chevron { margin-left: 4px; }
+.process-body { margin: 8px 0 0 11px; padding-left: 14px; border-left: 1.5px solid var(--border); display: flex; flex-direction: column; gap: 4px; animation: arrive .16s ease-out; }
 summary { display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 6px; margin-left: -6px; cursor: pointer; list-style: none; line-height: 1.6; border-radius: var(--radius-sm); transition: background-color .14s ease, color .14s ease; }
 summary::-webkit-details-marker { display: none; }
 summary:hover { color: var(--text); background: color-mix(in srgb, var(--hover) 72%, transparent); }

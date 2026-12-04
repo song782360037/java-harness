@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { api, type Session, type SessionWorktree } from './api'
 const props = defineProps<{ session: Session; worktree?: SessionWorktree | null }>()
 const emit = defineEmits<{ deleted: [session: Session]; close: [] }>()
@@ -8,6 +8,13 @@ const deleting = ref(false)
 const forceWorktree = ref(false)
 const deleteBranch = ref(false)
 const error = ref('')
+let closeTimer: ReturnType<typeof setTimeout> | undefined
+function onDialogClose() {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (reduced) { emit('close'); return }
+  clearTimeout(closeTimer)
+  closeTimer = setTimeout(() => emit('close'), 160)
+}
 // 删除成功后通知列表；失败时保留弹窗以便重试。
 async function confirm() {
   if (deleting.value) return
@@ -23,9 +30,10 @@ async function confirm() {
   finally { deleting.value = false }
 }
 onMounted(() => dialog.value?.showModal())
+onUnmounted(() => clearTimeout(closeTimer))
 </script>
 <template>
-  <dialog ref="dialog" class="rename-dialog" aria-labelledby="delete-heading" @close="emit('close')" @keydown.esc.stop @cancel="deleting && $event.preventDefault()">
+  <dialog ref="dialog" class="rename-dialog" aria-labelledby="delete-heading" @close="onDialogClose" @click="$event.target === dialog && !deleting && dialog?.close()" @keydown.esc.stop @cancel="deleting && $event.preventDefault()">
     <form @submit.prevent="confirm">
       <h2 id="delete-heading">删除会话</h2>
       <p class="dialog-note">确定删除会话「{{ session.title }}」吗？会话中的对话记录将一并删除，且无法恢复。</p>
@@ -57,8 +65,9 @@ onMounted(() => dialog.value?.showModal())
   display: flex;
   align-items: flex-start;
   gap: 7px;
-  font-size: 12.5px;
+  font-size: var(--font-caption);
   color: var(--text);
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .dialog-checkbox input {
@@ -66,6 +75,6 @@ onMounted(() => dialog.value?.showModal())
 }
 .dialog-worktree-options code {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--font-caption);
 }
 </style>

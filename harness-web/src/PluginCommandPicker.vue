@@ -79,14 +79,15 @@ function commandGroup(command: PluginCommand) {
 }
 // 在发送快捷键之前处理补全，输入法确认和修饰键回车继续遵循原来的规则。
 function keydown(event: KeyboardEvent): boolean {
-  if (!open.value || event.isComposing || event.keyCode === 229 || event.repeat) return false
-  if (event.key === 'Escape') { event.preventDefault(); close(true); return true }
+  if (!open.value || event.isComposing || event.keyCode === 229) return false
+  if (event.key === 'Escape') { if (event.repeat) return true; event.preventDefault(); close(true); return true }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { if (event.key === 'Tab') close(true); return false }
-  if (event.key === 'Enter' && loading.value) { event.preventDefault(); return true }
   if (['ArrowDown', 'ArrowUp'].includes(event.key) && matching.value.length) {
     event.preventDefault(); active.value = (active.value + (event.key === 'ArrowDown' ? 1 : -1) + matching.value.length) % matching.value.length
     return true
   }
+  if (event.repeat) return false
+  if (event.key === 'Enter' && loading.value) { event.preventDefault(); return true }
   if (['Enter', 'Tab'].includes(event.key) && matching.value[active.value]) {
     event.preventDefault(); void choose(matching.value[active.value]!); return true
   }
@@ -112,19 +113,21 @@ onUnmounted(() => {
 defineExpose({ keydown, open, activeId })
 </script>
 <template>
-  <section v-if="open" ref="panel" class="slash-command-menu" :style="{ maxHeight: `${availableHeight}px` }" aria-label="斜杠命令">
-    <header><span><UiIcon name="cube" :size="15" /> 斜杠命令</span><small>↑↓ 选择 · Enter 填入</small></header>
-    <p v-if="loading" role="status">正在读取命令…</p>
-    <p v-if="error" role="alert">{{ error }} <button type="button" @mousedown.prevent @click="load">重试</button></p>
-    <div v-if="!loading && matching.length" id="plugin-command-options" class="slash-command-options" role="listbox" aria-label="可用命令">
-      <template v-for="(command, index) in matching" :key="command.agentId ? `agent:${command.id}` : command.templateContent ? `tpl:${command.id}` : `plugin:${command.id}`">
-        <div v-if="index === 0 || commandGroup(matching[index - 1]!) !== commandGroup(command)" class="command-group" :class="{ 'has-divider': index > 0 }" role="presentation">{{ commandGroup(command) }}</div>
-        <button :id="`plugin-command-${index}`" type="button" role="option" tabindex="-1" :aria-selected="active === index" :class="{ active: active === index }" :title="command.sourcePath ? `${command.sourcePath}：${command.description}` : `/${command.id}: ${command.description}`" @mouseenter="active = index" @mousedown.prevent @click="choose(command)"><span><strong>/{{ command.id }}</strong><small>{{ command.description }}</small></span><UiIcon v-if="active === index" name="chevron" :size="15" /></button>
-      </template>
-    </div>
-    <p v-else-if="!loading && !error" role="status">{{ commands.length ? '没有匹配的命令' : '暂无可用命令，可在设置 → 扩展中启用插件或外部智能体' }}</p>
-    <footer>选择后可补充任务要求，再发送消息。<span>Esc 关闭</span></footer>
-  </section>
+  <Transition name="ui-pop">
+    <section v-if="open" ref="panel" class="slash-command-menu" :style="{ maxHeight: `${availableHeight}px` }" aria-label="斜杠命令">
+      <header><span><UiIcon name="cube" :size="15" /> 斜杠命令</span><small>↑↓ 选择 · Enter 填入</small></header>
+      <p v-if="loading" role="status">正在读取命令…</p>
+      <p v-if="error" role="alert">{{ error }} <button type="button" @mousedown.prevent @click="load">重试</button></p>
+      <div v-if="!loading && matching.length" id="plugin-command-options" class="slash-command-options" role="listbox" aria-label="可用命令">
+        <template v-for="(command, index) in matching" :key="command.agentId ? `agent:${command.id}` : command.templateContent ? `tpl:${command.id}` : `plugin:${command.id}`">
+          <div v-if="index === 0 || commandGroup(matching[index - 1]!) !== commandGroup(command)" class="command-group" :class="{ 'has-divider': index > 0 }" role="presentation">{{ commandGroup(command) }}</div>
+          <button :id="`plugin-command-${index}`" type="button" role="option" tabindex="-1" :aria-selected="active === index" :class="{ active: active === index }" :title="command.sourcePath ? `${command.sourcePath}：${command.description}` : `/${command.id}: ${command.description}`" @mouseenter="active = index" @mousedown.prevent @click="choose(command)"><span><strong>/{{ command.id }}</strong><small>{{ command.description }}</small></span><UiIcon v-if="active === index" name="chevron" :size="15" /></button>
+        </template>
+      </div>
+      <p v-else-if="!loading && !error" role="status">{{ commands.length ? '没有匹配的命令' : '暂无可用命令，可在设置 → 扩展中启用插件或外部智能体' }}</p>
+      <footer>选择后可补充任务要求，再发送消息。<span>Esc 关闭</span></footer>
+    </section>
+  </Transition>
 </template>
 <style scoped>
 .command-group { padding: 6px 10px 4px; color: var(--muted); font-size: var(--font-caption); font-weight: 550; }

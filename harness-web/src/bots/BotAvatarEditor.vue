@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import UiIcon from '../UiIcon.vue'
 import BotAvatarPicker from './BotAvatarPicker.vue'
 import BotLookAvatar from './BotLookAvatar.vue'
@@ -31,8 +31,10 @@ const emit = defineEmits<{
 }>()
 
 const wrapRef = ref<HTMLElement>()
+const popoverRef = ref<HTMLElement>()
 const fileInputRef = ref<HTMLInputElement>()
 const open = ref(false)
+const popoverStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
 const tab = ref<'look' | 'upload' | 'outfit'>('look')
 const refusedPiece = ref<OutfitId | null>(null)
 const shakingId = ref<OutfitId | null>(null)
@@ -65,7 +67,30 @@ const statusHint = computed(() => {
   return `再升 ${Math.max(1, nextLv.value - level.value)} 级（Lv.${nextLv.value}）解锁：${items}`
 })
 
-watch(open, value => emit('openChange', value))
+function positionPopover() {
+  const trigger = wrapRef.value
+  if (!trigger) return
+  const rect = trigger.getBoundingClientRect()
+  const width = 288
+  const estHeight = Math.min(popoverRef.value?.offsetHeight || 360, window.innerHeight - 24)
+  let left = rect.left
+  if (left + width > window.innerWidth - 12) left = window.innerWidth - width - 12
+  if (left < 12) left = 12
+  let top = rect.bottom + 8
+  if (top + estHeight > window.innerHeight - 12) {
+    top = Math.max(12, rect.top - estHeight - 8)
+  }
+  popoverStyle.value = { top: `${Math.round(top)}px`, left: `${Math.round(left)}px` }
+}
+
+watch(open, value => {
+  emit('openChange', value)
+  if (value) {
+    positionPopover()
+    void nextTick(positionPopover)
+  }
+})
+watch(tab, () => { if (open.value) void nextTick(positionPopover) })
 watch(() => props.card.bot.id, () => { closePopover() })
 
 function toggleOpen() {
@@ -198,7 +223,13 @@ async function saveCroppedAvatar() {
 
 function onGlobalPointerDown(event: PointerEvent) {
   if (!open.value) return
-  if (wrapRef.value && !wrapRef.value.contains(event.target as Node)) closePopover()
+  const target = event.target as Node
+  if (wrapRef.value?.contains(target) || popoverRef.value?.contains(target)) return
+  closePopover()
+}
+
+function onViewportChange() {
+  if (open.value) positionPopover()
 }
 
 function onGlobalPaste(event: ClipboardEvent) {
@@ -222,12 +253,16 @@ onMounted(() => {
   window.addEventListener('pointerdown', onGlobalPointerDown)
   window.addEventListener('paste', onGlobalPaste)
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('resize', onViewportChange)
+  window.addEventListener('scroll', onViewportChange, true)
 })
 
 onUnmounted(() => {
   window.removeEventListener('pointerdown', onGlobalPointerDown)
   window.removeEventListener('paste', onGlobalPaste)
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('resize', onViewportChange)
+  window.removeEventListener('scroll', onViewportChange, true)
   resetCrop()
 })
 </script>
@@ -256,7 +291,9 @@ onUnmounted(() => {
       </span>
     </button>
 
-    <div v-if="open" class="bot-avatar-popover" role="dialog" aria-label="形象与装扮编辑器">
+    <Teleport to="body">
+      <Transition name="ui-pop">
+        <div v-if="open" ref="popoverRef" class="bot-avatar-popover" :style="popoverStyle" role="dialog" aria-label="形象与装扮编辑器">
       <div class="bot-avatar-tabs" role="tablist">
         <button type="button" role="tab" :aria-selected="tab === 'look'" @click="tab = 'look'">外形</button>
         <button type="button" role="tab" :aria-selected="tab === 'upload'" @click="tab = 'upload'">上传</button>
@@ -377,6 +414,8 @@ onUnmounted(() => {
         </section>
         <p class="bot-outfit-status" :class="{ 'is-refused': !!refusedPiece }">{{ statusHint }}</p>
       </div>
-    </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>

@@ -22,6 +22,7 @@ const props = defineProps<{
   connected: boolean
   sessionWorkspace: string
   sessionLocked: boolean
+  forking?: boolean
   toolRevision: number
   stepRevision: number
   changeRevision: number
@@ -112,8 +113,23 @@ onUnmounted(() => clearTimeout(copyTimer))
         <Commands v-if="run.workspace" :run-id="run.id" :revision="`${run.status}:${commandRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="commandActivity = $event" />
         <PluginRunDetails :run-id="run.id" :revision="`${run.status}:${commandRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="pluginActivity = $event" />
       </template>
-      <div v-if="!active" class="response-footer"><button class="icon-button" :disabled="!effectiveAnswer" :aria-label="copied ? '已复制回答' : '复制回答'" :title="copied ? '已复制' : '复制回答'" @click="copyAnswer"><UiIcon :name="copied ? 'check' : 'copy'" :size="15" /></button><button v-if="!sessionLocked" type="button" class="icon-button" aria-label="从本轮分叉出新会话" title="从本轮分叉出新会话" @click="emit('fork', run)"><UiIcon name="branch" :size="14" /></button><button v-if="!sessionLocked" type="button" class="icon-button" aria-label="回退到此检查点" title="回退到此检查点" @click="emit('rewind', run)"><UiIcon name="back" :size="14" /></button><span :title="contextTitle || undefined">{{ modelLabel }}<template v-if="run.provider !== 'external-acp'"> · {{ effortShortLabel(run.reasoningEffort) }}</template></span><time>{{ new Date(run.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}</time></div>
-      <p v-if="copyError" role="status" class="run-notice">{{ copyError }}</p>
+      <div v-if="!active" class="response-footer"><button class="icon-button footer-copy-btn" :class="{ copied }" :disabled="!effectiveAnswer" :aria-label="copied ? '已复制回答' : '复制回答'" :title="copied ? '已复制' : '复制回答'" @click="copyAnswer"><UiIcon :name="copied ? 'check' : 'copy'" :size="15" /><span v-if="copied" class="footer-copied-label">已复制</span></button><button v-if="!sessionLocked" type="button" class="icon-button" :disabled="forking" :aria-label="forking ? '正在分叉会话' : '从本轮分叉出新会话'" :title="forking ? '正在分叉…' : '从本轮分叉出新会话'" @click="emit('fork', run)"><span v-if="forking" class="loading-indicator" aria-hidden="true"></span><UiIcon v-else name="branch" :size="14" /></button><button v-if="!sessionLocked" type="button" class="icon-button" :disabled="forking" aria-label="回退到此检查点" title="回退到此检查点" @click="emit('rewind', run)"><UiIcon name="back" :size="14" /></button><span :title="contextTitle || undefined">{{ modelLabel }}<template v-if="run.provider !== 'external-acp'"> · {{ effortShortLabel(run.reasoningEffort) }}</template></span><time>{{ new Date(run.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}</time></div>
+      <p v-if="copyError" role="alert" class="run-notice has-error">{{ copyError }}</p>
     </section>
   </article>
 </template>
+<style scoped>
+.footer-copy-btn.copied {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  color: var(--success);
+  background: var(--success-bg);
+}
+.footer-copied-label {
+  font-size: var(--font-caption);
+  font-weight: 550;
+}
+</style>

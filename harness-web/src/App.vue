@@ -77,9 +77,13 @@ const explorerDirectories = computed(() => {
   return resolveExplorerDirectories(snapshot.value?.session.workspace || '', workspace?.directories || [])
 })
 const rewindingRun = ref<Run | null>(null)
+const forkingRunId = ref('')
+const exportedConfirm = ref(false)
+let exportConfirmTimer: ReturnType<typeof setTimeout> | undefined
 const sessionWorktrees = ref<Record<string, SessionWorktree>>({})
 async function forkAtRun(run: Run) {
-  if (!selectedId.value || current.value || submitting.value || pending.value || loading.value || workspaceChanging.value) return
+  if (!selectedId.value || forkingRunId.value || current.value || submitting.value || pending.value || loading.value || workspaceChanging.value) return
+  forkingRunId.value = run.id
   error.value = ''
   try {
     const forked = await api<SessionForkResult>(`/sessions/${selectedId.value}/fork`, { throughRunId: run.id })
@@ -87,6 +91,8 @@ async function forkAtRun(run: Run) {
     await selectSession(forked.session.id)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '分叉会话失败'
+  } finally {
+    forkingRunId.value = ''
   }
 }
 async function onSessionRewound(result: SessionRewindResult) {
@@ -152,6 +158,9 @@ function exportCurrentSession() {
   if (!snapshot.value?.runs.length) return
   const workspaceName = workspaces.value.find(value => value.id === snapshot.value?.session.workspaceId)?.name || ''
   downloadSessionMarkdown(snapshot.value, workspaceName)
+  exportedConfirm.value = true
+  clearTimeout(exportConfirmTimer)
+  exportConfirmTimer = setTimeout(() => { exportedConfirm.value = false }, 1800)
 }
 function onGlobalKeydown(event: KeyboardEvent) {
   if (startupSplash.value.mode !== 'none') return
@@ -237,6 +246,7 @@ const mobileLayout = window.matchMedia('(max-width: 780px)')
 const isMobile = ref(mobileLayout.matches)
 function onLayoutChange() { isMobile.value = mobileLayout.matches; if (isMobile.value) sidebarCollapsed.value = true }
 const promptInput = ref<HTMLTextAreaElement>()
+const promptOptimizer = ref<InstanceType<typeof PromptOptimizer>>()
 const optimizingPrompt = ref(false)
 const optimizationError = ref('')
 const pluginCommandPicker = ref<InstanceType<typeof PluginCommandPicker>>()
@@ -493,7 +503,8 @@ function trackTimeline() {
   awayFromLatest.value = !!node && node.scrollHeight - node.scrollTop - node.clientHeight >= 100
 }
 function goToLatest() {
-  timeline.value?.scrollTo({ top: timeline.value.scrollHeight, behavior: 'instant' })
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  timeline.value?.scrollTo({ top: timeline.value.scrollHeight, behavior: reduced ? 'instant' : 'smooth' })
   trackTimeline()
 }
 let source: EventSource | null = null
@@ -1060,7 +1071,7 @@ onUnmounted(() => {
   disconnectTaskActivity()
   revision++
   source?.close()
-  clearTimeout(reconnectTimer); clearTimeout(watchdogTimer); clearTimeout(refreshTimer); clearTimeout(splashRevealTimer)
+  clearTimeout(reconnectTimer); clearTimeout(watchdogTimer); clearTimeout(refreshTimer); clearTimeout(splashRevealTimer); clearTimeout(exportConfirmTimer)
   document.removeEventListener('visibilitychange', resumeStream)
   window.removeEventListener('online', resumeStream)
   mobileLayout.removeEventListener('change', onLayoutChange)
@@ -1117,7 +1128,7 @@ onUnmounted(() => {
             @open-git="openGitExplorer"
           />
           <button v-if="snapshot?.session.workspace" type="button" class="icon-button header-explorer-button" :class="{ active: showExplorer }" :aria-pressed="showExplorer" aria-label="切换工作区文件浏览栏" title="工作区文件与代码预览" @click="showExplorer = !showExplorer"><UiIcon name="folder" :size="16" /></button>
-          <button v-if="snapshot?.runs.length" type="button" class="icon-button" aria-label="导出当前会话为 Markdown" title="导出为 Markdown" @click="exportCurrentSession"><UiIcon name="download" :size="16" /></button>
+          <button v-if="snapshot?.runs.length" type="button" class="icon-button" :class="{ 'is-confirmed': exportedConfirm }" :aria-label="exportedConfirm ? '已导出 Markdown' : '导出当前会话为 Markdown'" :title="exportedConfirm ? '已导出为 Markdown' : '导出为 Markdown'" @click="exportCurrentSession"><UiIcon :name="exportedConfirm ? 'check' : 'download'" :size="16" /></button>
           <button type="button" class="header-command-button" :disabled="workspaceChanging || settingsBusy" aria-label="打开快速命令面板" :title="`快速命令与全文搜索 (${modifierKeyLabel} + K)`" @click="showCommandPalette = true"><UiIcon name="search" :size="14" /><kbd>{{ modifierKeyLabel }} K</kbd></button>
           <TaskCenterButton />
         </div>
@@ -1125,7 +1136,14 @@ onUnmounted(() => {
       <div v-if="error" class="error-banner" role="alert"><span>{{ error }}</span><button @click="selectedId ? selectSession(selectedId) : initialize()">重新连接</button></div>
       <div class="workbench-body"><div class="chat-panel">
       <div ref="timeline" class="timeline" aria-label="对话记录" :aria-busy="loading" @scroll.passive="trackTimeline">
-        <div v-if="loading && !launching" class="empty-state"><span class="loading-indicator"></span><p>正在读取会话…</p></div>
+        <div v-if="loading && !launching" class="timeline-skeleton" aria-label="正在读取会话">
+          <div class="timeline-skeleton-user"></div>
+          <div class="timeline-skeleton-assistant">
+            <div class="timeline-skeleton-line w-90"></div>
+            <div class="timeline-skeleton-line w-75"></div>
+            <div class="timeline-skeleton-line w-55"></div>
+          </div>
+        </div>
         <div v-else-if="!snapshot?.runs.length && !launching" class="welcome">
           <div class="welcome-copy">
             <h2>今天想推进什么？</h2>
@@ -1147,6 +1165,7 @@ onUnmounted(() => {
           :connected="connected"
           :session-workspace="snapshot?.session.workspace || ''"
           :session-locked="!!current || submitting || !!pending"
+          :forking="forkingRunId === run.id"
           :tool-revision="toolRevisions[run.id] ?? 0"
           :step-revision="stepRevisions[run.id] ?? 0"
           :change-revision="changeRevisions[run.id] ?? 0"
@@ -1159,7 +1178,9 @@ onUnmounted(() => {
         />
       </div>
       <div class="composer-dock">
-        <button v-if="awayFromLatest && snapshot?.runs.length" type="button" class="latest-message" @click="goToLatest"><UiIcon name="down" :size="14" />回到最新</button>
+        <Transition name="ui-pill">
+          <button v-if="awayFromLatest && snapshot?.runs.length" type="button" class="latest-message" :class="{ 'is-live': !!current }" @click="goToLatest"><UiIcon name="down" :size="14" />{{ current ? '正在生成 · 回到最新' : '回到最新' }}</button>
+        </Transition>
         <form class="composer" @submit.prevent="send" @dragover="onComposerDragover" @drop="onComposerDrop">
           <label class="sr-only" for="prompt">输入问题</label>
           <PluginCommandPicker ref="pluginCommandPicker" :session-id="snapshot?.session.id" :workspace-id="snapshot?.session.workspaceId" :disabled="optimizingPrompt || !!current || submitting || !!pending || loading || workspaceChanging || showSettings" :text="prompt" :input="promptInput" :agents="externalAgents" @select="prompt = $event" />
@@ -1167,7 +1188,7 @@ onUnmounted(() => {
           <ComposerAttachments :items="draftAttachments" :mentions="draftMentions" :multi-root="multiRoot" :disabled="optimizingPrompt || submitting || !!pending" @remove="removeAttachment" @remove-mention="removeMention" />
           <div class="composer-input">
             <textarea id="prompt" @input="resizePrompt" @paste="onPromptPaste" ref="promptInput" v-model="prompt" :placeholder="snapshot?.session.workspace ? '询问项目，@ 引用文件，/ 选择命令…' : '描述你的问题，可粘贴图片，/ 选择命令…'" :disabled="optimizingPrompt || !!pending || submitting || loading || workspaceChanging" :aria-describedby="optimizationError ? 'prompt-optimization-error' : undefined" rows="1" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="pluginCommandPicker?.open || mentionPicker?.open || false" :aria-controls="pluginCommandPicker?.activeId ? 'plugin-command-options' : mentionPicker?.activeId ? 'file-mention-options' : undefined" :aria-activedescendant="pluginCommandPicker?.activeId || mentionPicker?.activeId" @keydown="onPromptKeydown" />
-            <div v-if="optimizingPrompt" class="prompt-optimization-status" role="status"><span class="loading-indicator" aria-hidden="true"></span>正在优化提示词…</div>
+            <div v-if="optimizingPrompt" class="prompt-optimization-status" role="status"><span class="loading-indicator" aria-hidden="true"></span><span>正在优化提示词…</span><button type="button" class="prompt-optimization-cancel" @click="promptOptimizer?.cancel()">取消</button></div>
           </div>
           <p v-if="optimizationError" id="prompt-optimization-error" class="prompt-optimization-error" role="alert">{{ optimizationError }}</p>
           <div v-if="pending" v-show="!submitting" class="pending-note">上次提交结果待确认，重试不会重复创建任务。<template v-if="pending.attachmentIds?.length || pending.mentions?.length">重试将带上 {{ pending.attachmentIds?.length || 0 }} 个附件、{{ pending.mentions?.length || 0 }} 个引用。</template></div>
@@ -1175,7 +1196,7 @@ onUnmounted(() => {
             <ComposerAddMenu :disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging" :workspace="!!snapshot?.session.workspace" @files="addFiles" @mention="startMention" @command="startCommand" />
             <ComposerSelectors :profiles="profiles" :model-id="selectedProfileId" :effort="reasoningEffort" :workspace-id="snapshot?.session.workspaceId || ''" :workspaces="workspaces" :disabled="submitting || !!pending || loading || workspaceChanging" :workspace-disabled="!!current || !!worktreeView?.enabled" :workspace-only="externalComposer" :approval-mode="approvalMode" @model="chooseProfile" @effort="reasoningEffort = $event" @approval="approvalMode = $event" @settings="openSettings('models')" @workspace="chooseWorkspace" @browse="browseWorkspace()" @edit="browseWorkspace(workspaces.find(value => value.id === snapshot?.session.workspaceId))" />
             <TokenUsageRing v-if="!externalComposer" :usage="snapshot?.usage" :estimated="latestContext?.tokens ?? 0" :max-tokens="latestContext?.maxTokens ?? 0" />
-            <PromptOptimizer v-if="!externalComposer" :text="prompt" :session-id="snapshot?.session.id || ''" :workspace="snapshot?.session.workspace || ''" :workspace-id="snapshot?.session.workspaceId || ''" :model-profile-id="selectedProfileId" :reasoning-effort="reasoningEffort" :mentions="draftMentions" :attachment-ids="draftAttachments.map(item => item.id)" :disabled="!model?.configured || !!current || submitting || !!pending || loading || workspaceChanging || attachmentsBlocked || showSettings || showAutomations || showMemories || showFlows || showBots" @busy="optimizingPrompt = $event" @error="optimizationError = $event" @apply="prompt = $event; nextTick(() => promptInput?.focus())" />
+            <PromptOptimizer ref="promptOptimizer" v-if="!externalComposer" :text="prompt" :session-id="snapshot?.session.id || ''" :workspace="snapshot?.session.workspace || ''" :workspace-id="snapshot?.session.workspaceId || ''" :model-profile-id="selectedProfileId" :reasoning-effort="reasoningEffort" :mentions="draftMentions" :attachment-ids="draftAttachments.map(item => item.id)" :disabled="!model?.configured || !!current || submitting || !!pending || loading || workspaceChanging || attachmentsBlocked || showSettings || showAutomations || showMemories || showFlows || showBots" @busy="optimizingPrompt = $event" @error="optimizationError = $event" @apply="prompt = $event; nextTick(() => promptInput?.focus())" />
             <button v-if="current" type="button" class="send-button stop-button" :disabled="cancelling || current.status === 'CANCELLING'" :aria-label="current.status === 'CANCELLING' ? '正在停止' : '停止任务'" title="停止任务" @click="cancel"><UiIcon name="stop" :size="15" /></button>
             <button v-else type="submit" class="send-button" :class="{ 'is-ready': sendReady }" :disabled="optimizingPrompt || loading || submitting || workspaceChanging || (!pending && (!canUseDraftRoute || !hasDraftContent || attachmentsBlocked || (!!selectedId && !snapshot)))" :aria-label="pending && !submitting ? '重试提交' : '发送消息'" :title="pending && !submitting ? '重试提交' : sendShortcutHint"><UiIcon :name="pending && !submitting ? 'refresh' : 'arrow'" :size="18" /></button>
           </div>
@@ -1188,21 +1209,23 @@ onUnmounted(() => {
         <div v-if="!snapshot?.runs.length && !loading && !launching" class="suggestion-list"><button v-for="item in suggestions" :key="item.title" :disabled="optimizingPrompt || submitting || !!pending" @click="useSuggestion(item.prompt)"><UiIcon :name="item.icon" :size="18" /><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><UiIcon class="suggestion-arrow" name="chevron" :size="13" /></button></div>
       </div>
       </div>
-      <WorkspaceExplorerPanel
-        v-if="showExplorer && snapshot?.session.workspace"
-        :session-id="snapshot?.session.id"
-        :workspace-id="snapshot?.session.workspaceId"
-        :workspace="snapshot.session.workspace"
-        :directories="explorerDirectories"
-        v-model:width="explorerWidth"
-        v-model:active-tab="explorerTab"
-        :change-revision="explorerChangeRevision"
-        :mention-disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging"
-        :git-disabled="!!current || submitting || !!pending || loading || workspaceChanging"
-        @close="showExplorer = false"
-        @mention="mentionFromExplorer"
-        @worktree-changed="onWorktreeChanged"
-      />
+      <Transition name="ui-slide-right">
+        <WorkspaceExplorerPanel
+          v-if="showExplorer && snapshot?.session.workspace"
+          :session-id="snapshot?.session.id"
+          :workspace-id="snapshot?.session.workspaceId"
+          :workspace="snapshot.session.workspace"
+          :directories="explorerDirectories"
+          v-model:width="explorerWidth"
+          v-model:active-tab="explorerTab"
+          :change-revision="explorerChangeRevision"
+          :mention-disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging"
+          :git-disabled="!!current || submitting || !!pending || loading || workspaceChanging"
+          @close="showExplorer = false"
+          @mention="mentionFromExplorer"
+          @worktree-changed="onWorktreeChanged"
+        />
+      </Transition>
       </div>
     </main>
     <AutomationsPage v-if="showAutomations" v-show="!showSettings" :workspaces="workspaces" :profiles="profiles" :sidebar-collapsed="sidebarCollapsed" :default-workspace-id="snapshot?.session.workspaceId || ''" :default-profile-id="selectedProfileId" :inert="isMobile && !sidebarCollapsed || undefined" @open-session="openAutomationSession" @open-flow="openFlowTask" @expand-sidebar="sidebarCollapsed = false" />
@@ -1265,6 +1288,10 @@ onUnmounted(() => {
   background: var(--accent-soft);
   color: var(--accent);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.icon-button.is-confirmed {
+  color: var(--success);
+  background: var(--success-bg);
 }
 .header-command-button {
   display: inline-flex;

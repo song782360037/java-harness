@@ -17,7 +17,10 @@
 .theme-swatches i { width: 9px; height: 9px; border-radius: 50%; border: 0.5px solid color-mix(in srgb, var(--text) 18%, transparent); }
 .appearance-status { font-size: var(--font-caption); color: var(--muted); margin-top: 22px; line-height: 1.7; }
 /* Fixed preview colors intentionally illustrate each choice independently of the active theme. */
-.theme-preview { --preview-page: #f7f9f7; --preview-side: #eef2ee; --preview-line: #c3cdc4; --preview-accent: #276649; --preview-composer: #ffffff; display: flex; height: 108px; width: 100%; border-radius: var(--radius-md); overflow: hidden; border: 0.5px solid var(--border); }
+.theme-preview { --preview-page: #f7f9f7; --preview-side: #eef2ee; --preview-line: #c3cdc4; --preview-accent: #276649; --preview-composer: #ffffff; position: relative; display: flex; height: 108px; width: 100%; border-radius: var(--radius-md); overflow: hidden; border: 0.5px solid var(--border); }
+.theme-preview-split { display: block; }
+.theme-preview-half { position: absolute; inset: 0; display: flex; }
+.theme-preview-half.is-dark-half { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
 .preview-pure { --preview-page: #ffffff; --preview-side: #fafafa; --preview-line: #d4d4d4; --preview-accent: #18181b; --preview-composer: #ffffff; }
 .preview-dark { --preview-page: #181d1a; --preview-side: #131715; --preview-line: #47554b; --preview-accent: #9fd8b5; --preview-composer: #202622; }
 .preview-paper { --preview-page: #faf6ef; --preview-side: #f2ebe0; --preview-line: #ccbda8; --preview-accent: #9c4f21; --preview-composer: #fffdf8; }

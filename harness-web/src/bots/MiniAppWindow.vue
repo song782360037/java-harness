@@ -68,7 +68,7 @@ function onHeaderPointerMove(event: PointerEvent) {
   const maxX = Math.max(200, window.innerWidth - 180)
   const maxY = Math.max(120, window.innerHeight - 120)
   pos.value = {
-    x: Math.max(-maxX, Math.min(260, dragStart.origX + dx)),
+    x: Math.max(-maxX, Math.min(20, dragStart.origX + dx)),
     y: Math.max(-44, Math.min(maxY, dragStart.origY + dy)),
   }
 }

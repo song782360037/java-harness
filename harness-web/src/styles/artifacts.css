@@ -5,8 +5,8 @@
 .artifact-card { --tone: var(--muted); --tone-bg: var(--subtle); display: flex; align-items: center; min-width: 0; border: 0.5px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
 .artifact-card.code { --tone: var(--info); --tone-bg: var(--info-bg); }
 .artifact-card.doc { --tone: var(--accent); --tone-bg: var(--accent-soft); }
-.artifact-card.data { --tone: var(--source-violet); }
-.artifact-card.web { --tone: var(--source-rose); }
+.artifact-card.data { --tone: var(--source-violet); --tone-bg: color-mix(in srgb, var(--source-violet) 14%, transparent); }
+.artifact-card.web { --tone: var(--source-rose); --tone-bg: color-mix(in srgb, var(--source-rose) 14%, transparent); }
 .artifact-card.script { --tone: var(--warning); --tone-bg: var(--warning-bg); }
 .artifact-card:hover:not(.stale) { border-color: var(--border-strong); box-shadow: var(--card-shadow-hover); transform: translateY(-1px); }
 .artifact-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 9px 4px 9px 10px; border: 0; background: transparent; text-align: left; }
@@ -25,10 +25,18 @@
 .artifact-viewer::backdrop { background: var(--scrim); }
 .artifact-viewer > header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 0.5px solid var(--border); background: var(--subtle); font-size: var(--font-caption); }
 .artifact-viewer > header > strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.artifact-viewer-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.artifact-viewer-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; height: 26px; padding: 0 9px; border: 0.5px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); font-size: var(--font-caption); }
+.artifact-viewer-btn:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .artifact-viewer > .dialog-error { margin: 14px; }
-.artifact-source { flex: 1; min-height: 0; overflow: auto; }
-.artifact-source table { width: 100%; border-collapse: collapse; font: var(--font-caption)/1.75 ui-monospace, 'Cascadia Code', Consolas, monospace; }
-.artifact-source td { padding: 0 8px; vertical-align: top; }
-.artifact-source .line-number { width: 48px; min-width: 48px; color: var(--muted); text-align: right; user-select: none; font-variant-numeric: tabular-nums; }
+.artifact-source { flex: 1; min-height: 0; overflow: auto; background: var(--code-bg); }
+.artifact-source table { width: 100%; border-collapse: collapse; font: var(--font-caption)/1.75 var(--font-mono); }
+.artifact-source td { padding: 0 10px; vertical-align: top; }
+.artifact-source .line-number { position: sticky; left: 0; z-index: 1; background: var(--code-bg); width: 48px; min-width: 48px; color: var(--muted); text-align: right; user-select: none; font-variant-numeric: tabular-nums; border-right: 0.5px solid color-mix(in srgb, var(--border) 65%, transparent); }
+.artifact-source .tok-comment { color: var(--faint); font-style: italic; }
+.artifact-source .tok-keyword { color: var(--accent); font-weight: 560; }
+.artifact-source .tok-string { color: var(--syntax-string); }
+.artifact-source .tok-number { color: var(--syntax-number); }
+.artifact-source .tok-annotation { color: var(--syntax-annotation); }
 @media (max-width: 780px) { .artifact-more { width: 40px; height: 40px; min-height: 40px; } }
 @media (max-width: 640px) { .artifact-list { grid-template-columns: 1fr; } }

@@ -51,7 +51,9 @@
 /* 图谱画布 */
 .memory-canvas { flex: 1; min-width: 0; position: relative; background: var(--page); }
 .memory-graph { position: absolute; inset: 0; overflow: hidden; background-image: radial-gradient(var(--border-strong) .8px, transparent .8px); background-size: 24px 24px; }
-.memory-graph > svg { width: 100%; height: 100%; touch-action: none; user-select: none; }
+.memory-graph > svg { width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab; }
+.memory-graph > svg.is-panning { cursor: grabbing; }
+.memory-edge-label { fill: var(--muted); text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--page); stroke-linejoin: round; font-weight: 500; }
 .memory-cluster-label { font-weight: 600; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; }
 .memory-node { cursor: pointer; outline: none; }
 .memory-node text { font-size: 12px; paint-order: stroke; stroke: var(--page); stroke-width: 3px; stroke-linejoin: round; }
@@ -111,7 +113,7 @@
 .memory-relation-form input { flex: 1; width: 70px; }
 .memory-timestamps { display: flex; flex-direction: column; gap: 6px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .memory-delete { margin-top: 22px; font-size: var(--font-caption); color: var(--muted); line-height: 1.7; }
-.memory-delete p { margin: 0 0 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--danger-bg); color: var(--danger); }
+.memory-delete p { margin: 0 0 10px; padding: 10px 12px; border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); color: var(--text); }
 .memory-delete button { margin-right: 6px; }
 .memories-page .memory-delete > button:only-child { border-color: transparent; background: transparent; color: var(--danger); padding-left: 0; }
 .memories-page .memory-delete .danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }

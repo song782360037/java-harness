@@ -106,7 +106,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 65;
+  z-index: 205;
   padding: 20px;
 }
 .bot-onboard-card {
@@ -684,7 +684,7 @@
   animation: bot-pulse 1.3s ease-in-out infinite;
 }
 .bot-status-dot.is-queued { background: var(--faint); }
-.bot-status-dot.is-failed { background: var(--danger); color: #ffffff; }
+.bot-status-dot.is-failed { background: var(--danger); color: var(--on-danger); }
 
 @keyframes bot-pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
@@ -1290,10 +1290,12 @@
   position: fixed;
   inset: 0;
   background: var(--scrim);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
+  z-index: 200;
   padding: 16px;
 }
 .bot-modal {
@@ -1470,15 +1472,9 @@
 }
 .bot-badge-lanyard {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
   margin-bottom: -4px;
-}
-.bot-badge-lanyard span {
-  width: 34px;
-  height: 10px;
-  border-radius: 5px 5px 0 0;
-  background: var(--border-strong);
-  display: block;
 }
 .bot-badge-flipper {
   position: relative;
@@ -1718,6 +1714,7 @@
   overflow: hidden;
 }
 .miniapp-capsule button {
+  min-height: 0;
   padding: 4px 8px;
   border: none;
   background: transparent;
@@ -2053,9 +2050,9 @@
   border: 1px solid var(--border);
 }
 .bot-lan-pill.running {
-  background: color-mix(in srgb, #10b981 14%, transparent);
-  color: #059669;
-  border-color: color-mix(in srgb, #10b981 36%, transparent);
+  background: var(--success-bg);
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 36%, transparent);
 }
 .bot-lan-port-input {
   width: 112px;
@@ -3225,8 +3222,8 @@
   flex-shrink: 0;
 }
 .miniapp-ver.is-old {
-  background: color-mix(in srgb, #f59e0b 20%, transparent);
-  color: #b45309;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 .miniapp-editing-pill {
   font-size: var(--font-caption);
@@ -3248,6 +3245,7 @@
   gap: 6px;
 }
 .miniapp-preview-actions button {
+  min-height: 0;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -3258,7 +3256,7 @@
 .miniapp-preview-actions button.is-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .miniapp-stage {
   position: relative;
@@ -3433,7 +3431,7 @@
   transform: scale(0.58);
   transform-origin: top left;
   pointer-events: none;
-  background: #fff;
+  background: var(--surface);
 }
 .miniapp-thumb-placeholder {
   width: 100%;
@@ -3562,16 +3560,17 @@
 .bot-avatar-trigger:hover .bot-avatar-edit-veil,
 .bot-avatar-trigger:focus-visible .bot-avatar-edit-veil { opacity: 1; }
 .bot-avatar-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  z-index: 45;
+  position: fixed;
+  z-index: 210;
   width: 288px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   padding: 10px;
-  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.24);
+  box-shadow: var(--popover-shadow);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -3589,7 +3588,9 @@
   border: none;
   background: transparent;
   color: var(--muted);
+  min-height: 26px;
   height: 26px;
+  padding: 0 8px;
   border-radius: var(--radius-sm);
   font-size: var(--font-caption);
   font-weight: 500;
@@ -3899,7 +3900,7 @@
   padding: 0 5px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: var(--font-caption);
   font-weight: 700;
   display: inline-flex;
@@ -3972,7 +3973,7 @@
   font-size: var(--font-caption);
   color: var(--muted);
 }
-.bot-status-pop-foot .is-warn { color: #d97706; font-weight: 600; }
+.bot-status-pop-foot .is-warn { color: var(--warning); font-weight: 600; }
 .bot-status-pop-foot .is-accent { color: var(--accent); font-weight: 600; }
 
 .bot-ctx-menu {
@@ -4071,6 +4072,7 @@
 }
 .bot-ctx-confirm div { display: flex; justify-content: flex-end; gap: 6px; }
 .bot-ctx-confirm button {
+  min-height: 0;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -4078,7 +4080,7 @@
   padding: 3px 9px;
   font-size: var(--font-caption);
 }
-.bot-ctx-confirm button.is-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.bot-ctx-confirm button.is-danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
 
 .bot-col-resizer {
   width: 5px;
@@ -4090,8 +4092,10 @@
   transition: background 0.14s ease;
 }
 .bot-col-resizer:hover,
-.bot-col-resizer.is-active {
+.bot-col-resizer.is-active,
+.bot-col-resizer:focus-visible {
   background: color-mix(in srgb, var(--accent) 42%, transparent);
+  outline: none;
 }
 
 
@@ -4246,6 +4250,7 @@
   font-size: var(--font-caption);
 }
 .bot-ctx-new-sec button {
+  min-height: 0;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -4257,7 +4262,7 @@
 .bot-ctx-new-sec button.is-confirm {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 /* Editable Quick-Select KV Rows in Detail Activity Tab */
@@ -4444,7 +4449,7 @@
 .skill-replaces-note {
   margin: 0;
   font-size: var(--font-caption);
-  color: #b45309;
+  color: var(--warning);
 }
 .skill-checklist {
   list-style: none;
@@ -4485,7 +4490,7 @@
   color: var(--muted);
 }
 .skill-check-copy small.is-replace {
-  color: #b45309;
+  color: var(--warning);
 }
 .skill-skipped-box {
   padding: 7px 10px;
@@ -4517,7 +4522,7 @@
 .skill-offer-actions button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .skill-offer-actions button:disabled {
@@ -5017,12 +5022,13 @@
   flex-shrink: 0;
 }
 .bot-badge-fold-btn {
+  min-height: 0;
   border: 1px solid var(--border);
   background: var(--page);
   color: var(--muted);
   border-radius: var(--radius-sm);
   padding: 3px 8px;
-  font-size: 11.5px;
+  font-size: var(--font-caption);
   transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
 }
 .bot-badge-fold-btn:hover {
@@ -5186,6 +5192,7 @@
   margin-top: 2px;
 }
 .bot-task-card-actions button {
+  min-height: 0;
   border-color: transparent;
   background: transparent;
   color: var(--muted);

@@ -97,6 +97,22 @@ watch(() => props.disabled, value => { if (value) close() })
 watch(() => props.workspaceOnly, value => { if (value && open.value !== 'workspace') close() })
 onMounted(() => { document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape); document.addEventListener('scroll', scroll, true); window.addEventListener('resize', outsideResize) })
 onUnmounted(() => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); document.removeEventListener('scroll', scroll, true); window.removeEventListener('resize', outsideResize) })
+function selectFirstWorkspace() {
+  if (matchingWorkspaces.value.length) {
+    emit('workspace', matchingWorkspaces.value[0]!.id)
+    close(true)
+  } else if (!search.value.trim()) {
+    emit('workspace', '')
+    close(true)
+  }
+}
+function selectFirstModel() {
+  const first = groups.value[0]?.[1].models[0]
+  if (first) {
+    emit('model', first.id)
+    close(true)
+  }
+}
 // 视口改变时关闭菜单，避免位置继续依赖旧尺寸。
 function outsideResize() { close() }
 </script>
@@ -104,9 +120,10 @@ function outsideResize() { close() }
   <div ref="root" class="composer-selectors" @focusout="focusOut">
     <div class="selector-anchor workspace-anchor">
       <button id="composer-workspace" ref="workspaceButton" type="button" class="composer-chip workspace-chip" :disabled="disabled || workspaceDisabled" :aria-expanded="open === 'workspace'" aria-controls="workspace-options" aria-label="选择工作区" :title="selectedWorkspace?.directories.join('\n') || '仅聊天'" @click="toggle('workspace')"><UiIcon :name="selectedWorkspace?.icon || 'folder'" :size="15" :style="{ color: selectedWorkspace?.color }" /><span>{{ selectedWorkspace?.name || '仅聊天' }}</span><UiIcon class="chevron" name="down" :size="11" /></button>
+      <Transition name="ui-pop">
       <div v-if="open === 'workspace'" id="workspace-options" ref="panel" :style="menuPosition" class="selector-popover workspace-popover" aria-label="工作区选择" @keydown="navigate">
         <div class="popover-heading">工作区</div>
-        <input ref="searchInput" v-model="search" class="model-search" placeholder="搜索项目或路径" aria-label="搜索工作区" @keydown.enter.prevent />
+        <input ref="searchInput" v-model="search" class="model-search" placeholder="搜索项目或路径" aria-label="搜索工作区" @keydown.enter.prevent="selectFirstWorkspace" />
         <div class="model-options-scroll">
           <button type="button" class="selector-option" :aria-pressed="!workspaceId" @click="emit('workspace', ''); close(true)"><UiIcon name="chat" :size="16" /><span><strong>仅聊天</strong><small>不使用项目文件</small></span><UiIcon v-if="!workspaceId" name="check" :size="15" /></button>
           <h3 v-if="matchingWorkspaces.length" class="option-group-label">已保存的工作区</h3>
@@ -116,14 +133,16 @@ function outsideResize() { close() }
         <button v-if="selectedWorkspace" type="button" class="manage-models" @click="close(true); emit('edit')"><span><UiIcon name="edit" :size="15" /> 编辑当前工作区</span></button>
         <button type="button" class="manage-models" @click="close(true); emit('browse')"><span><UiIcon name="plus" :size="15" /> 新建工作区</span><UiIcon name="chevron" :size="13" /></button>
       </div>
+      </Transition>
     </div>
     <template v-if="!workspaceOnly">
     <span class="selector-divider" aria-hidden="true"></span>
     <div class="selector-anchor">
       <button id="composer-model" ref="modelButton" type="button" class="composer-chip" :class="{ 'is-unconfigured': !selected?.model.configured }" :disabled="disabled" :aria-expanded="open === 'model'" aria-controls="model-options" aria-label="选择模型" :title="selected ? `${selected.providerName} / ${selected.modelName}` : '请选择模型'" @click="toggle('model')"><span>{{ selected?.displayName || selected?.modelName || '选择模型' }}</span><UiIcon class="chevron" name="down" :size="12" /></button>
+      <Transition name="ui-pop">
       <div v-if="open === 'model'" id="model-options" :style="menuPosition" ref="panel" @keydown="navigate" class="selector-popover model-popover" aria-label="可用模型">
         <div class="popover-heading">模型</div>
-        <input ref="searchInput" v-model="search" class="model-search" placeholder="搜索模型或提供商" aria-label="搜索模型或提供商" @keydown.enter.prevent />
+        <input ref="searchInput" v-model="search" class="model-search" placeholder="搜索模型或提供商" aria-label="搜索模型或提供商" @keydown.enter.prevent="selectFirstModel" />
         <div class="model-options-scroll">
           <section v-for="[id, group] in groups" :key="id" class="model-option-group">
             <h3>{{ group.name }}</h3>
@@ -133,17 +152,21 @@ function outsideResize() { close() }
         </div>
         <button type="button" class="manage-models" @click="close(true); emit('settings')">管理模型 <UiIcon name="settings" :size="14" /></button>
       </div>
+      </Transition>
     </div>
     <span class="selector-divider" aria-hidden="true"></span>
     <div class="selector-anchor effort-anchor">
       <button id="composer-effort" ref="effortButton" type="button" class="composer-chip effort-chip" :class="{ 'is-max': effort === 'max' }" :disabled="disabled" :aria-expanded="open === 'effort'" aria-controls="effort-options" aria-label="选择思考强度" @click="toggle('effort')"><UiIcon name="reasoning" :size="15" /><span :class="{ 'reasoning-shimmer-text': effort === 'max' }">{{ effortShortLabel(effort) }}</span><UiIcon class="chevron" name="down" :size="12" /></button>
-      <div v-if="open === 'effort'" id="effort-options" :style="menuPosition" ref="panel" class="selector-popover effort-popover" aria-label="思考强度">
+      <Transition name="ui-pop">
+      <div v-if="open === 'effort'" id="effort-options" :style="menuPosition" ref="panel" class="selector-popover effort-popover" aria-label="思考强度" @keydown.enter.prevent="close(true)">
         <ReasoningSlider :model-value="effort" :disabled="disabled" @update:model-value="emit('effort', $event)" />
       </div>
+      </Transition>
     </div>
     <span class="selector-divider" aria-hidden="true"></span>
     <div class="selector-anchor approval-anchor">
       <button id="composer-approval" ref="approvalButton" type="button" class="composer-chip approval-chip" :class="{ 'is-full': approvalMode === 'FULL_ACCESS' }" :disabled="disabled" :aria-expanded="open === 'approval'" aria-controls="approval-options" :aria-label="`审批模式：${approvalModeLabel(approvalMode)}`" :title="approvalModeLabel(approvalMode)" @click="toggle('approval')"><UiIcon name="shield" :size="15" /><span>{{ approvalModeLabel(approvalMode) }}</span><UiIcon class="chevron" name="down" :size="12" /></button>
+      <Transition name="ui-pop">
       <div v-if="open === 'approval'" id="approval-options" ref="panel" :style="menuPosition" class="selector-popover approval-popover" aria-label="审批模式" @keydown="navigate">
         <div class="popover-heading">审批模式</div>
         <button v-for="option in approvalModeOptions" :key="option.value" type="button" class="selector-option" :aria-pressed="option.value === approvalMode" @click="chooseApproval(option.value)"><span><strong>{{ option.label }}</strong></span><UiIcon v-if="option.value === approvalMode" name="check" :size="15" /></button>
@@ -152,6 +175,7 @@ function outsideResize() { close() }
           <button type="button" class="primary" @click="chooseApproval('FULL_ACCESS')">确认开启完全访问</button>
         </div>
       </div>
+      </Transition>
     </div>
     </template>
   </div>

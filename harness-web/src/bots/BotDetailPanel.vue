@@ -164,10 +164,17 @@ const groupedSkills = computed<SkillOwnerGroup[]>(() => {
   })
 })
 
+function scrollHighlightedIntoView() {
+  window.requestAnimationFrame(() => {
+    document.querySelector('.bot-detail-panel .is-highlighted')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  })
+}
+
 function focusPlaybook(playbookId: string) {
   tab.value = 'playbooks'
   abilitySubTab.value = 'flows'
   highlightedPlaybookId.value = playbookId
+  scrollHighlightedIntoView()
   window.setTimeout(() => {
     if (highlightedPlaybookId.value === playbookId) highlightedPlaybookId.value = ''
   }, 2600)
@@ -178,6 +185,7 @@ function focusSkill(botId: string, skillName: string) {
   abilitySubTab.value = 'skills'
   const key = `${botId}:${skillName}`
   highlightedSkillKey.value = key
+  scrollHighlightedIntoView()
   window.setTimeout(() => {
     if (highlightedSkillKey.value === key) highlightedSkillKey.value = ''
   }, 2800)

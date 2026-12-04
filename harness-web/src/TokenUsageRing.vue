@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { SessionUsage } from './api'
 // estimated/maxTokens 来自最近一次请求的上下文估算；服务端报告的输入 tokens 优先。
 const props = defineProps<{ usage: SessionUsage | null | undefined; estimated: number; maxTokens: number }>()
+const root = ref<HTMLElement>()
+const pinned = ref(false)
 const radius = 7
 const circumference = 2 * Math.PI * radius
 const reported = computed(() => (props.usage?.lastInputTokens ?? 0) > 0)
@@ -20,10 +22,15 @@ function compact(value: number) {
 }
 const percent = (value: number) => `${(value * 100).toFixed(value > 0 && value < 0.1 ? 1 : 0)}%`
 const label = computed(() => `上下文已用 ${percent(ratio.value)}，${used.value} / ${props.maxTokens} tokens`)
+function onOutside(event: PointerEvent) {
+  if (pinned.value && !root.value?.contains(event.target as Node)) pinned.value = false
+}
+onMounted(() => document.addEventListener('pointerdown', onOutside))
+onUnmounted(() => document.removeEventListener('pointerdown', onOutside))
 </script>
 <template>
-  <div v-if="maxTokens > 0" class="token-usage" :class="level">
-    <button type="button" class="token-ring" :aria-label="label" aria-describedby="token-usage-details" @click="($event.currentTarget as HTMLElement).focus()" @keydown.esc="($event.currentTarget as HTMLElement).blur()">
+  <div v-if="maxTokens > 0" ref="root" class="token-usage" :class="[level, { 'is-open': pinned }]">
+    <button type="button" class="token-ring" :aria-label="label" :aria-expanded="pinned" aria-describedby="token-usage-details" @click="pinned = !pinned" @keydown.esc="pinned = false; ($event.currentTarget as HTMLElement).blur()">
       <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
         <circle class="track" cx="9" cy="9" :r="radius" />
         <circle class="value" cx="9" cy="9" :r="radius" :stroke-dasharray="circumference" :stroke-dashoffset="circumference * (1 - ratio)" />
@@ -53,9 +60,8 @@ svg { transform: rotate(-90deg); }
 circle { fill: none; stroke-width: 2.2; }
 .track { stroke: var(--border-strong); }
 .value { stroke: currentColor; stroke-linecap: round; transition: stroke-dashoffset .3s ease; }
-.token-popover { position: absolute; right: -6px; bottom: calc(100% + 10px); z-index: 40; width: 220px; padding: 10px 12px; background: var(--surface); border: 0.5px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--popover-shadow); font-size: var(--font-caption); color: var(--text); visibility: hidden; opacity: 0; transition: opacity .12s; pointer-events: none; }
-/* 触屏点击会聚焦按钮，Esc 失焦关闭。 */
-.token-usage:hover .token-popover, .token-ring:focus + .token-popover { visibility: visible; opacity: 1; }
+.token-popover { position: absolute; right: -6px; bottom: calc(100% + 10px); z-index: 40; width: min(220px, calc(100vw - 32px)); padding: 10px 12px; background: var(--surface); border: 0.5px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--popover-shadow); font-size: var(--font-caption); color: var(--text); visibility: hidden; opacity: 0; transform: translateY(4px) scale(.98); transition: opacity .15s ease, transform .15s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .15s; pointer-events: none; }
+.token-usage:hover .token-popover, .token-usage.is-open .token-popover, .token-ring:focus-visible + .token-popover { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; pointer-events: auto; }
 .token-heading { display: flex; justify-content: space-between; align-items: baseline; color: var(--muted); }
 .token-heading strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .token-heading.section { margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--border); }

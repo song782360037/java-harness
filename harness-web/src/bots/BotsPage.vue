@@ -197,6 +197,36 @@ interface MountedMiniApp {
 }
 const openMiniApps = ref<MountedMiniApp[]>([])
 let nextMiniAppZ = 60
+function allocateMiniAppZ(): number {
+  if (nextMiniAppZ >= 140) {
+    const sorted = [...openMiniApps.value].sort((a, b) => a.zIndex - b.zIndex)
+    let z = 60
+    for (const item of sorted) item.zIndex = ++z
+    nextMiniAppZ = z
+  }
+  return ++nextMiniAppZ
+}
+function onResizerKeydown(pane: 'sidebar' | 'detail' | 'dockApp', event: KeyboardEvent) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const step = event.shiftKey ? 32 : 12
+  const delta = event.key === 'ArrowRight' ? step : -step
+  if (pane === 'sidebar') sidebarWidth.value = Math.max(200, Math.min(360, sidebarWidth.value + delta))
+  else if (pane === 'detail') detailWidth.value = Math.max(280, Math.min(480, detailWidth.value - delta))
+  else dockAppWidth.value = Math.max(360, Math.min(720, dockAppWidth.value - delta))
+}
+function onBotsEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (skillFilesModal.value) { event.preventDefault(); skillFilesModal.value = null; return }
+  if (sharingEntries.value) { event.preventDefault(); sharingEntries.value = null; return }
+  if (previewingFile.value) { event.preventDefault(); previewingFile.value = null; return }
+  if (inspectingTask.value) { event.preventDefault(); inspectingTask.value = null; return }
+  if (showManualTaskDialog.value) { event.preventDefault(); showManualTaskDialog.value = false; return }
+  if (showCreateDialog.value) { event.preventDefault(); showCreateDialog.value = false; return }
+  if (showGuideModal.value) { event.preventDefault(); showGuideModal.value = false; return }
+  if (detailDrawerMode.value && detailOpen.value) { event.preventDefault(); detailOpen.value = false; return }
+  if (compactRosterMode.value && rosterDrawerOpen.value) { event.preventDefault(); rosterDrawerOpen.value = false }
+}
 const dockedApps = computed(() =>
   openMiniApps.value.filter(item => item.minimized && !item.closed).map(item => ({ app: item.bundle.app, hot: item.hot })),
 )
@@ -826,7 +856,7 @@ async function openMiniApp(appId: string) {
     clearTimeout(existing.suspendTimer)
     existing.minimized = false
     existing.closed = false
-    existing.zIndex = ++nextMiniAppZ
+    existing.zIndex = allocateMiniAppZ()
     if (!existing.hot) {
       try { existing.bundle = await botApi.miniApp(appId) } catch { /* ignore */ }
       existing.hot = true
@@ -844,7 +874,7 @@ async function openMiniApp(appId: string) {
         hot: true,
         docked: false,
         initialOffset: openMiniAppWithOffset(),
-        zIndex: ++nextMiniAppZ,
+        zIndex: allocateMiniAppZ(),
       },
     ]
   } catch (cause) {
@@ -857,7 +887,7 @@ function toggleMiniAppDock(appId: string) {
   if (!target) return
   if (target.docked) {
     target.docked = false
-    target.zIndex = ++nextMiniAppZ
+    target.zIndex = allocateMiniAppZ()
     return
   }
   for (const item of openMiniApps.value) {
@@ -866,7 +896,7 @@ function toggleMiniAppDock(appId: string) {
   target.docked = true
   target.minimized = false
   target.closed = false
-  target.zIndex = ++nextMiniAppZ
+  target.zIndex = allocateMiniAppZ()
 }
 
 function toggleDetailPanel() {
@@ -880,7 +910,7 @@ function toggleDetailPanel() {
 
 function focusMiniApp(appId: string) {
   const target = openMiniApps.value.find(item => item.bundle.app.id === appId)
-  if (target) target.zIndex = ++nextMiniAppZ
+  if (target) target.zIndex = allocateMiniAppZ()
 }
 
 function minimizeMiniApp(appId: string) {
@@ -1036,11 +1066,13 @@ onMounted(() => {
   void loadWorkspace()
   void loadMetaLists()
   connectEvents()
+  window.addEventListener('keydown', onBotsEscape)
   detailDrawerQuery?.addEventListener('change', syncLayoutQueries)
   compactRosterQuery?.addEventListener('change', syncLayoutQueries)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', onBotsEscape)
   eventSource?.close()
   clearTimeout(reconnectTimer)
   clearTimeout(noticeTimer)
@@ -1097,13 +1129,15 @@ onUnmounted(() => {
         class="bot-col-resizer"
         :class="{ 'is-active': resizingPane === 'sidebar' }"
         role="separator"
+        tabindex="0"
         aria-orientation="vertical"
         aria-label="调整左侧 Bot 列表宽度"
-        title="拖动调整左侧栏宽度"
+        title="拖动或按方向键调整左侧栏宽度"
         @pointerdown="startPaneResize('sidebar', $event)"
         @pointermove="onPaneResizeMove"
         @pointerup="endPaneResize"
         @pointercancel="endPaneResize"
+        @keydown="onResizerKeydown('sidebar', $event)"
       ></div>
 
       <BotChatPane
@@ -1150,23 +1184,27 @@ onUnmounted(() => {
         @draft-bots-change="draftBotIds = $event"
       />
 
-      <div
-        v-if="detailDrawerMode && detailOpen"
-        class="bot-drawer-scrim"
-        @click="detailOpen = false"
-      ></div>
+      <Transition name="ui-fade">
+        <div
+          v-if="detailDrawerMode && detailOpen"
+          class="bot-drawer-scrim"
+          @click="detailOpen = false"
+        ></div>
+      </Transition>
       <div
         v-if="dockedSideApp"
         class="bot-col-resizer"
         :class="{ 'is-active': resizingPane === 'dockApp' }"
         role="separator"
+        tabindex="0"
         aria-orientation="vertical"
         aria-label="调整右侧小程序分屏宽度"
-        title="拖动调整小程序分屏宽度"
+        title="拖动或按方向键调整小程序分屏宽度"
         @pointerdown="startPaneResize('dockApp', $event)"
         @pointermove="onPaneResizeMove"
         @pointerup="endPaneResize"
         @pointercancel="endPaneResize"
+        @keydown="onResizerKeydown('dockApp', $event)"
       ></div>
       <MiniAppWindow
         v-if="dockedSideApp"
@@ -1192,13 +1230,15 @@ onUnmounted(() => {
         class="bot-col-resizer"
         :class="{ 'is-active': resizingPane === 'detail' }"
         role="separator"
+        tabindex="0"
         aria-orientation="vertical"
         aria-label="调整右侧详情栏宽度"
-        title="拖动调整详情栏宽度"
+        title="拖动或按方向键调整详情栏宽度"
         @pointerdown="startPaneResize('detail', $event)"
         @pointermove="onPaneResizeMove"
         @pointerup="endPaneResize"
         @pointercancel="endPaneResize"
+        @keydown="onResizerKeydown('detail', $event)"
       ></div>
       <BotDetailPanel
         v-if="detailOpen && !dockedSideApp"
@@ -1256,56 +1296,61 @@ onUnmounted(() => {
       @open-models="showGuideModal = false; emit('openModels')"
     />
 
-    <div v-if="showCreateDialog" class="bot-modal-scrim" @click.self="showCreateDialog = false">
-      <form class="bot-modal is-scrollable" @submit.prevent="submitCreateBot">
-        <header class="bot-modal-head">
-          <h3>招募新 Bot</h3>
-          <button type="button" class="icon-button" aria-label="关闭弹窗" @click="showCreateDialog = false"><UiIcon name="close" :size="16" /></button>
-        </header>
-        <div class="bot-modal-body">
-          <label>名称（不可含空格或 @）<input v-model="createForm.name" required maxlength="30" placeholder="例如：周报助手" /></label>
-          <label>岗位职责<input v-model="createForm.roleSummary" maxlength="200" placeholder="一句话说明它管哪一摊" /></label>
-          <label>角色指令<textarea v-model="createForm.systemPrompt" rows="3" placeholder="工作风格、输出偏好与注意事项…"></textarea></label>
-          <div class="bot-picker-group">
-            <span>形象与主题色</span>
-            <BotAvatarPicker v-model:shape="createForm.shape" v-model:color="createForm.color" />
+    <Transition name="ui-modal">
+      <div v-if="showCreateDialog" class="bot-modal-scrim" @click.self="showCreateDialog = false">
+        <form class="bot-modal is-scrollable" @submit.prevent="submitCreateBot">
+          <header class="bot-modal-head">
+            <h3>招募新 Bot</h3>
+            <button type="button" class="icon-button" aria-label="关闭弹窗" @click="showCreateDialog = false"><UiIcon name="close" :size="16" /></button>
+          </header>
+          <div class="bot-modal-body">
+            <label>名称（不可含空格或 @）<input v-model="createForm.name" required maxlength="30" placeholder="例如：周报助手" /></label>
+            <label>岗位职责<input v-model="createForm.roleSummary" maxlength="200" placeholder="一句话说明它管哪一摊" /></label>
+            <label>角色指令<textarea v-model="createForm.systemPrompt" rows="3" placeholder="工作风格、输出偏好与注意事项…"></textarea></label>
+            <div class="bot-picker-group">
+              <span>形象与主题色</span>
+              <BotAvatarPicker v-model:shape="createForm.shape" v-model:color="createForm.color" />
+            </div>
+            <label>项目工作区（可选）
+              <select v-model="createForm.workspaceId">
+                <option value="">仅使用 Bot 资料库</option>
+                <option v-for="ws in workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
+              </select>
+            </label>
           </div>
-          <label>项目工作区（可选）
-            <select v-model="createForm.workspaceId">
-              <option value="">仅使用 Bot 资料库</option>
-              <option v-for="ws in workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
+          <footer class="bot-modal-foot bot-form-actions">
+            <button type="button" @click="showCreateDialog = false">取消</button>
+            <button type="submit" class="is-primary">立即入职</button>
+          </footer>
+        </form>
+      </div>
+    </Transition>
+
+    <Transition name="ui-modal">
+      <div v-if="showManualTaskDialog && thread" class="bot-modal-scrim" @click.self="showManualTaskDialog = false">
+        <form class="bot-modal" @submit.prevent="submitManualTask">
+          <header>
+            <h3>派发后台任务给 {{ thread.card.bot.name }}</h3>
+            <button type="button" class="icon-button" @click="showManualTaskDialog = false"><UiIcon name="close" :size="16" /></button>
+          </header>
+          <label>任务标题<input v-model="taskForm.title" required maxlength="100" placeholder="例如：整理最近 10 条 Git 提交" /></label>
+          <label>详细指令<textarea v-model="taskForm.instruction" rows="4" required placeholder="写清目标、范围与预期输出…"></textarea></label>
+          <label v-if="thread.playbooks.length">按做法执行（可选）
+            <select v-model="taskForm.playbookId">
+              <option value="">不指定做法</option>
+              <option v-for="pb in thread.playbooks" :key="pb.id" :value="pb.id">{{ pb.name }}</option>
             </select>
           </label>
-        </div>
-        <footer class="bot-modal-foot bot-form-actions">
-          <button type="button" @click="showCreateDialog = false">取消</button>
-          <button type="submit" class="is-primary">立即入职</button>
-        </footer>
-      </form>
-    </div>
+          <div class="bot-form-actions">
+            <button type="button" @click="showManualTaskDialog = false">取消</button>
+            <button type="submit" class="is-primary">启动后台任务</button>
+          </div>
+        </form>
+      </div>
+    </Transition>
 
-    <div v-if="showManualTaskDialog && thread" class="bot-modal-scrim" @click.self="showManualTaskDialog = false">
-      <form class="bot-modal" @submit.prevent="submitManualTask">
-        <header>
-          <h3>派发后台任务给 {{ thread.card.bot.name }}</h3>
-          <button type="button" class="icon-button" @click="showManualTaskDialog = false"><UiIcon name="close" :size="16" /></button>
-        </header>
-        <label>任务标题<input v-model="taskForm.title" required maxlength="100" placeholder="例如：整理最近 10 条 Git 提交" /></label>
-        <label>详细指令<textarea v-model="taskForm.instruction" rows="4" required placeholder="写清目标、范围与预期输出…"></textarea></label>
-        <label v-if="thread.playbooks.length">按做法执行（可选）
-          <select v-model="taskForm.playbookId">
-            <option value="">不指定做法</option>
-            <option v-for="pb in thread.playbooks" :key="pb.id" :value="pb.id">{{ pb.name }}</option>
-          </select>
-        </label>
-        <div class="bot-form-actions">
-          <button type="button" @click="showManualTaskDialog = false">取消</button>
-          <button type="submit" class="is-primary">启动后台任务</button>
-        </div>
-      </form>
-    </div>
-
-    <div v-if="inspectingTask" class="bot-modal-scrim" @click.self="inspectingTask = null">
+    <Transition name="ui-modal">
+      <div v-if="inspectingTask" class="bot-modal-scrim" @click.self="inspectingTask = null">
       <div class="bot-modal is-wide is-scrollable bot-task-modal">
         <header class="bot-modal-head">
           <div class="bot-task-modal-title">
@@ -1383,8 +1428,10 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    </Transition>
 
-    <div v-if="previewingFile" class="bot-modal-scrim" @click.self="previewingFile = null">
+    <Transition name="ui-modal">
+      <div v-if="previewingFile" class="bot-modal-scrim" @click.self="previewingFile = null">
       <div class="bot-modal is-wide">
         <header>
           <h3>资料库文件：{{ previewingFile.relativePath }}</h3>
@@ -1419,6 +1466,7 @@ onUnmounted(() => {
         <pre v-else class="bot-task-pre is-tall">{{ previewingFile.content }}</pre>
       </div>
     </div>
+    </Transition>
 
     <BotShareCard
       v-if="sharingEntries && thread"

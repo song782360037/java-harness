@@ -53,13 +53,14 @@ function choose(entry: FileEntry) {
 }
 // 在发送快捷键之前处理候选，输入法确认和修饰键回车继续遵循原来的规则。
 function keydown(event: KeyboardEvent): boolean {
-  if (!open.value || event.isComposing || event.keyCode === 229 || event.repeat) return false
-  if (event.key === 'Escape') { event.preventDefault(); close(true); return true }
+  if (!open.value || event.isComposing || event.keyCode === 229) return false
+  if (event.key === 'Escape') { if (event.repeat) return true; event.preventDefault(); close(true); return true }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false
   if (['ArrowDown', 'ArrowUp'].includes(event.key) && entries.value.length) {
     event.preventDefault(); active.value = (active.value + (event.key === 'ArrowDown' ? 1 : -1) + entries.value.length) % entries.value.length
     return true
   }
+  if (event.repeat) return false
   if (['Enter', 'Tab'].includes(event.key) && entries.value[active.value] && !loading.value) {
     event.preventDefault(); choose(entries.value[active.value]!); return true
   }
@@ -84,16 +85,18 @@ onUnmounted(() => {
 defineExpose({ keydown, open, activeId })
 </script>
 <template>
-  <section v-if="open" ref="panel" class="mention-menu" :style="{ maxHeight: `${availableHeight}px` }" aria-label="引用文件">
-    <header><span><UiIcon name="at" :size="15" /> 引用文件或目录</span><small>↑↓ 选择 · Enter 引用</small></header>
-    <p v-if="!ready" role="status">先为会话选择工作区，再引用其中的文件。</p>
-    <p v-else-if="error" role="alert">{{ error }} <button type="button" @mousedown.prevent @click="search">重试</button></p>
-    <p v-else-if="loading && !entries.length" role="status">正在搜索…</p>
-    <div v-else-if="entries.length" id="file-mention-options" class="mention-options" role="listbox" aria-label="匹配的文件和目录">
-      <button v-for="(entry, index) in entries" :id="`file-mention-${index}`" :key="`${entry.root}:${entry.path}`" type="button" role="option" tabindex="-1" :aria-selected="active === index" :class="{ active: active === index }" :title="mentionLabel(entry, multiRoot)" @mouseenter="active = index" @mousedown.prevent @click="choose(entry)"><UiIcon :name="entry.directory ? 'folder' : 'file'" :size="15" /><span><strong>{{ entry.path.slice(entry.path.lastIndexOf('/') + 1) }}</strong><small>{{ mentionLabel(entry, multiRoot) }}</small></span></button>
-    </div>
-    <p v-else role="status">没有匹配的文件或目录</p>
-  </section>
+  <Transition name="ui-pop">
+    <section v-if="open" ref="panel" class="mention-menu" :style="{ maxHeight: `${availableHeight}px` }" aria-label="引用文件">
+      <header><span><UiIcon name="at" :size="15" /> 引用文件或目录</span><small>↑↓ 选择 · Enter 引用</small></header>
+      <p v-if="!ready" role="status">先为会话选择工作区，再引用其中的文件。</p>
+      <p v-else-if="error" role="alert">{{ error }} <button type="button" @mousedown.prevent @click="search">重试</button></p>
+      <p v-else-if="loading && !entries.length" role="status">正在搜索…</p>
+      <div v-else-if="entries.length" id="file-mention-options" class="mention-options" role="listbox" aria-label="匹配的文件和目录">
+        <button v-for="(entry, index) in entries" :id="`file-mention-${index}`" :key="`${entry.root}:${entry.path}`" type="button" role="option" tabindex="-1" :aria-selected="active === index" :class="{ active: active === index }" :title="mentionLabel(entry, multiRoot)" @mouseenter="active = index" @mousedown.prevent @click="choose(entry)"><UiIcon :name="entry.directory ? 'folder' : 'file'" :size="15" /><span><strong>{{ entry.path.slice(entry.path.lastIndexOf('/') + 1) }}</strong><small>{{ mentionLabel(entry, multiRoot) }}</small></span></button>
+      </div>
+      <p v-else role="status">没有匹配的文件或目录</p>
+    </section>
+  </Transition>
 </template>
 <style scoped>
 .mention-menu { position: absolute; z-index: 12; left: 0; right: 0; bottom: calc(100% + 8px); padding: 6px; background: var(--surface); border: 0.5px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--popover-shadow); color: var(--text); display: flex; flex-direction: column; overflow: hidden; animation: pop-in .15s ease-out; }

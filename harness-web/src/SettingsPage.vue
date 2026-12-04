@@ -18,6 +18,10 @@ const currentWorkspace = computed(() => props.workspaces.find(workspace => works
 const emit = defineEmits<{ close: []; saved: [settings: ModelProfile]; deleted: [id: string]; changed: []; workspaceSaved: [session: Session]; busy: [value: boolean] }>()
 const section = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'plugins' | 'usage' | 'memory' | 'devices' | 'bots' | 'updates'>(props.initialSection === 'agents' ? 'plugins' : props.initialSection)
 const pageTitle = ref<HTMLElement>()
+const contentRef = ref<HTMLElement>()
+watch(section, () => {
+  if (contentRef.value) contentRef.value.scrollTop = 0
+})
 const sections = [{ id: 'general', label: '常规', icon: 'settings' },
   { id: 'appearance', label: '外观', icon: 'palette' },
   { id: 'models', label: '模型与提供商', icon: 'cube' },
@@ -201,7 +205,7 @@ onMounted(() => { pageTitle.value?.focus(); void load() })
         <button class="back-button" aria-label="返回工作区" title="返回工作区" :disabled="busy || workspaceBusy || pluginBusy" @click="emit('close')"><UiIcon name="back" :size="16" /><span>返回工作区</span></button>
         <button v-for="item in visibleSections" :key="item.id" :class="{ selected: section === item.id }" :aria-current="section === item.id ? 'page' : undefined" :disabled="busy || workspaceBusy || pluginBusy" @click="section = item.id"><UiIcon :name="item.icon" :size="17" />{{ item.label }}</button>
       </nav>
-      <div class="settings-content" :class="{ 'extensions-content': section === 'plugins', 'model-settings-content': section === 'models', 'workspace-settings-content': section === 'workspace' }">
+      <div ref="contentRef" class="settings-content" :class="{ 'extensions-content': section === 'plugins', 'model-settings-content': section === 'models', 'workspace-settings-content': section === 'workspace' }">
         <div class="settings-content-inner">
           <div class="settings-title-row"><h1 id="settings-title" ref="pageTitle" class="reference-title" tabindex="-1">{{ sectionInfo.label }}</h1><button v-if="section === 'models'" class="reload-models" :disabled="busy" aria-label="重新加载配置" @click="load"><UiIcon name="refresh" :size="15" /><span>重新加载</span></button></div>
           <p v-if="error && section === 'models' && !editingModel" role="alert" class="dialog-error">{{ error }}</p>
@@ -270,7 +274,7 @@ onMounted(() => { pageTitle.value?.focus(); void load() })
         </div>
       </div>
     </div>
-    <dialog ref="modelEditor" class="model-editor-dialog automation-editor-dialog"aria-labelledby="model-editor-title" @keydown.esc.stop @cancel.prevent="closeModelEditor">
+    <dialog ref="modelEditor" class="model-editor-dialog automation-editor-dialog" aria-labelledby="model-editor-title" @keydown.esc.stop @cancel.prevent="closeModelEditor">
       <form v-if="editingModel && form" class="model-editor-panel" @submit.prevent="saveModel">
         <header class="model-editor-heading"><h2 id="model-editor-title">{{ form.id ? '编辑模型' : '添加模型' }}</h2><button type="button" class="icon-button" :disabled="busy" aria-label="关闭模型编辑" @click="closeModelEditor"><UiIcon name="close" :size="20" /></button></header>
         <div class="model-editor-content">

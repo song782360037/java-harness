@@ -17,18 +17,27 @@
 .markdown-content .md-code-block { margin: 18px 0; border: 0.5px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--code-bg); box-shadow: var(--card-shadow); }
 .markdown-content .md-code-block pre { margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 14px 18px; background: transparent; }
 .markdown-content .md-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px 6px 14px; border-bottom: 0.5px solid var(--border); background: color-mix(in srgb, var(--subtle) 78%, var(--surface)); }
-.markdown-content .md-code-lang { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 11px; font-weight: 550; letter-spacing: .03em; text-transform: lowercase; color: var(--muted); }
-.markdown-content .md-code-copy { min-height: 24px; padding: 2px 9px; border: 0.5px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); font-size: 11px; line-height: 1.5; }
+.markdown-content .md-code-lang { font-family: var(--font-mono); font-size: var(--font-caption); font-weight: 550; letter-spacing: .03em; text-transform: lowercase; color: var(--muted); }
+.markdown-content .md-code-copy { min-height: 24px; height: 24px; padding: 0 9px; border: 0.5px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); font-size: var(--font-caption); line-height: 1.5; }
 .markdown-content .md-code-copy:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); background: var(--hover); }
 .markdown-content .md-code-copy.copied { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); background: var(--success-bg); color: var(--success); }
+.markdown-content pre .tok-keyword { color: var(--accent); font-weight: 560; }
+.markdown-content pre .tok-string { color: var(--syntax-string); }
+.markdown-content pre .tok-number { color: var(--syntax-number); }
+.markdown-content pre .tok-comment { color: var(--faint); font-style: italic; }
+.markdown-content pre .tok-annotation { color: var(--syntax-annotation); }
 .markdown-content a { color: var(--info); text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .markdown-content a:hover { text-decoration-thickness: 2px; }
 .markdown-content blockquote { color: var(--muted); padding: 10px 16px; margin: 18px 0; background: color-mix(in srgb, var(--accent-soft) 32%, var(--subtle)); border-left: 3px solid var(--accent); border-radius: 0 var(--radius-md) var(--radius-md) 0; }
 .markdown-content blockquote p:last-child { margin-bottom: 0; }
-.markdown-content table { display: block; overflow-x: auto; border-collapse: separate; border-spacing: 0; width: 100%; margin: 18px 0; font-size: var(--font-caption); border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--card-shadow); }
+.markdown-content .md-table-wrap { overflow-x: auto; margin: 18px 0; border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--card-shadow); }
+.markdown-content .md-table-wrap > table { display: table; width: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.markdown-content table { border-collapse: separate; border-spacing: 0; width: 100%; margin: 18px 0; font-size: var(--font-caption); border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--card-shadow); }
 .markdown-content th, .markdown-content td { border-right: 0.5px solid var(--border); border-bottom: 0.5px solid var(--border); padding: 9px 13px; text-align: left; min-width: 90px; }
 .markdown-content tr > :last-child { border-right: 0; }
 .markdown-content tbody tr:last-child > * { border-bottom: 0; }
 .markdown-content th { background: var(--subtle); font-weight: 600; color: var(--text); }
 .markdown-content tbody tr:hover td { background: color-mix(in srgb, var(--hover) 55%, transparent); }
 .markdown-content hr { border: 0; border-top: 0.5px solid var(--border); margin: 26px 0; }
+.markdown-content.is-streaming > :last-child::after { content: ''; display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; vertical-align: -0.18em; border-radius: 1px; background: var(--accent); animation: stream-caret 1s steps(2, jump-none) infinite; }
+@keyframes stream-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } }

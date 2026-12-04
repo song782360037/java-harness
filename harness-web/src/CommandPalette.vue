@@ -49,6 +49,7 @@ const activeIndex = ref(0)
 const searching = ref(false)
 const contentHits = ref<SessionSearchHit[]>([])
 let searchTimer: number | undefined
+let closeTimer: ReturnType<typeof setTimeout> | undefined
 let searchRevision = 0
 
 const currentThemeLabel = computed(() => getThemeOption(themePreference.value).label)
@@ -175,6 +176,12 @@ function itemIndex(id: string) {
 function close() {
   dialog.value?.close()
 }
+function onDialogClose() {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (reduced) { emit('close'); return }
+  clearTimeout(closeTimer)
+  closeTimer = setTimeout(() => emit('close'), 160)
+}
 
 function runItem(item: CommandPaletteItem) {
   close()
@@ -230,11 +237,12 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearTimeout(searchTimer)
+  clearTimeout(closeTimer)
 })
 </script>
 
 <template>
-  <dialog ref="dialog" class="command-palette-dialog" aria-label="快速命令与全文搜索" @close="emit('close')" @click="onBackdropClick" @keydown="onKeydown">
+  <dialog ref="dialog" class="command-palette-dialog" aria-label="快速命令与全文搜索" @close="onDialogClose" @click="onBackdropClick" @keydown.esc.stop @keydown="onKeydown">
     <div class="command-palette">
       <div class="palette-search">
         <UiIcon name="search" :size="17" />
@@ -242,6 +250,11 @@ onUnmounted(() => {
           ref="input"
           v-model="query"
           type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          aria-controls="command-palette-listbox"
+          :aria-activedescendant="flatItems[activeIndex] ? `palette-opt-${activeIndex}` : undefined"
           placeholder="搜索会话内容、工作区、页面或命令…"
           aria-label="搜索命令或会话内容"
           autocomplete="off"
@@ -250,14 +263,16 @@ onUnmounted(() => {
         <button v-else-if="query" type="button" class="icon-button" aria-label="清空搜索" @click="query = ''; input?.focus()"><UiIcon name="close" :size="14" /></button>
         <kbd class="palette-esc">Esc</kbd>
       </div>
-      <div ref="list" class="palette-results" role="listbox" aria-label="匹配结果">
+      <div id="command-palette-listbox" ref="list" class="palette-results" role="listbox" aria-label="匹配结果">
         <template v-for="section in groupedItems" :key="section.group">
           <div class="palette-group-label">{{ section.label }}</div>
           <button
             v-for="item in section.items"
+            :id="`palette-opt-${itemIndex(item.id)}`"
             :key="item.id"
             type="button"
             role="option"
+            tabindex="-1"
             class="palette-item"
             :class="{ 'is-active': itemIndex(item.id) === activeIndex }"
             :aria-selected="itemIndex(item.id) === activeIndex"
@@ -298,20 +313,10 @@ onUnmounted(() => {
   color: var(--text);
   box-shadow: var(--popover-shadow);
   overflow: hidden;
-  opacity: 1;
-  transform: none;
-  transition: none;
-}
-.command-palette-dialog[open] {
-  opacity: 1;
-  transform: none;
-  animation: pop-in .15s ease-out;
 }
 .command-palette-dialog::backdrop {
   background: var(--scrim);
   backdrop-filter: blur(4px);
-  opacity: 1;
-  transition: none;
 }
 .command-palette {
   display: flex;
@@ -336,7 +341,7 @@ onUnmounted(() => {
   border: 0;
   background: transparent;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--font-body);
   outline: none;
 }
 .palette-search input:focus-visible {
@@ -368,7 +373,7 @@ onUnmounted(() => {
 }
 .palette-group-label {
   padding: 10px 10px 5px;
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: 600;
   color: var(--faint);
   letter-spacing: 0.04em;
@@ -422,7 +427,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 .palette-item-copy small {
-  font-size: 12px;
+  font-size: var(--font-caption);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -450,7 +455,7 @@ onUnmounted(() => {
   gap: 8px;
   padding: 36px 16px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--font-caption);
 }
 .palette-empty p {
   margin: 0;
@@ -463,7 +468,7 @@ onUnmounted(() => {
   border-top: 0.5px solid var(--border);
   background: var(--subtle);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 .palette-footer span {
   display: inline-flex;

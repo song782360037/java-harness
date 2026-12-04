@@ -32,9 +32,9 @@ function update(event: Event) { choose(levels[(event.target as HTMLInputElement)
 .reasoning-heading > span { color: var(--text); font-weight: 550; }
 .reasoning-range { position: relative; height: 44px; }
 .reasoning-track { position: absolute; inset: 9px 0; overflow: hidden; border-radius: 20px; background: var(--subtle); border: 0.5px solid var(--border); }
-.reasoning-fill { position: absolute; inset: 0 auto 0 0; overflow: hidden; width: calc(18px + (100% - 36px) * var(--reasoning-progress)); background: var(--accent-soft); transition: width .28s var(--reasoning-ease); }
+.reasoning-fill { position: absolute; inset: 0 auto 0 0; overflow: hidden; width: calc(14px + (100% - 28px) * var(--reasoning-progress)); background: var(--accent-soft); transition: width .28s var(--reasoning-ease); }
 .reasoning-fill::after { content: ''; position: absolute; inset: 0; opacity: 0; background: linear-gradient(100deg, transparent 25%, var(--accent) 50%, transparent 75%) 0 0 / 200% 100%; transition: opacity .3s ease; }
-.reasoning-ticks { position: absolute; inset: 0 17px; display: flex; align-items: center; justify-content: space-between; }
+.reasoning-ticks { position: absolute; inset: 0 12px; display: flex; align-items: center; justify-content: space-between; }
 .reasoning-ticks i { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); opacity: .55; transition: background-color .2s ease, opacity .2s ease; }
 .reasoning-ticks i.passed { background: var(--accent); opacity: .7; }
 .reasoning-input { position: absolute; inset: 0; width: 100%; height: 44px; margin: 0; padding: 0; appearance: none; -webkit-appearance: none; background: transparent; border: 0; cursor: pointer; }
@@ -54,7 +54,7 @@ function update(event: Event) { choose(levels[(event.target as HTMLInputElement)
 .is-max .reasoning-fill::after { opacity: .3; animation: reasoning-sweep 1.8s linear infinite; }
 .is-max .reasoning-thumb { animation: reasoning-pop .42s var(--reasoning-ease); }
 .is-max .reasoning-thumb::before { opacity: 1; transform: scale(1); }
-.is-max .reasoning-thumb::after { animation: reasoning-ring 1.6s ease-out .2s infinite; }
+.is-max .reasoning-thumb::after { animation: reasoning-ring 1.5s ease-out .15s 2; }
 .reasoning-depth-enter-active, .reasoning-depth-leave-active { transition: opacity .08s ease, transform .08s ease; }
 .reasoning-depth-enter-from { opacity: 0; transform: translateY(4px); }
 .reasoning-depth-leave-to { opacity: 0; transform: translateY(-4px); }

@@ -23,10 +23,20 @@ function close() {
   lastTrigger = null
 }
 function navigate(task: TaskActivity) { if (props.disabled) return; close(); emit('openTask', task) }
+function onListKeydown(event: KeyboardEvent) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const buttons = [...(panel.value?.querySelectorAll<HTMLButtonElement>('.task-center-item:not(:disabled)') || [])]
+  if (!buttons.length) return
+  event.preventDefault()
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : event.key === 'ArrowDown' ? (index + 1) % buttons.length : (index <= 0 ? buttons.length : index) - 1
+  buttons[next]?.focus()
+}
 watch(() => taskCenterRequest.value.seq, seq => { if (seq > 0) void show(taskCenterRequest.value.trigger) })
 </script>
 <template>
-  <dialog id="task-center-dialog" ref="panel" class="task-center-dialog" aria-labelledby="task-center-title" @click="$event.target === panel && close()" @cancel.prevent="close">
+  <dialog id="task-center-dialog" ref="panel" class="task-center-dialog" aria-labelledby="task-center-title" @click="$event.target === panel && close()" @keydown.esc.stop @keydown="onListKeydown" @cancel.prevent="close">
     <header class="task-center-heading"><h2 id="task-center-title">任务中心</h2><button type="button" class="icon-button" aria-label="关闭任务中心" @click="close"><UiIcon name="close" :size="18" /></button></header>
     <div class="task-center-tabs"><div class="segmented task-center-segmented" role="group" aria-label="任务列表">
       <button type="button" :aria-pressed="tab === 'active'" @click="tab = 'active'">进行中 <span>{{ taskActivity.active.length }}</span></button>

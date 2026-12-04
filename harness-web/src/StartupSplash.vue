@@ -52,7 +52,8 @@ function startExit(fast = false) {
     revealEmitted = true
     emit('reveal')
   }
-  const exitMs = fast ? 260 : props.styleName === 'prism' ? 580 : 500
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const exitMs = reduced ? 60 : fast ? 260 : props.styleName === 'prism' ? 580 : 500
   schedule(() => {
     if (finished) return
     finished = true
@@ -274,7 +275,8 @@ let stopCanvasFx = () => {}
 onMounted(() => {
   mountedAt = performance.now()
   window.addEventListener('keydown', onKeydown)
-  stopCanvasFx = startCanvasFx() || (() => {})
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  stopCanvasFx = reduced ? (() => {}) : (startCanvasFx() || (() => {}))
 
   if (props.mode === 'handoff') {
     const exitDelay = props.styleName === 'terminal' ? 580 : 540
