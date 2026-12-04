@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,6 +41,16 @@ public final class FlowOrchestrator {
     static final int MAX_STEPS = 40;
     static final int MAX_INPUT = 20_000;
 
+    /** 流水线关键事件通知（人工把关、完成、失败）。 */
+    public record FlowNotice(
+            String kind,
+            String flowName,
+            String itemId,
+            String itemTitle,
+            String nodeName,
+            String detail,
+            List<String> options) {}
+
     private final FlowStore flows;
     private final SessionStore sessions;
     private final TransactionTemplate tx;
@@ -47,6 +58,7 @@ public final class FlowOrchestrator {
     // The item of every agent run still in flight.
     private final Map<String, String> runItems = new HashMap<>();
     private ExternalAgentRuns externalAgents;
+    private volatile Consumer<FlowNotice> onNotification;
 
     public FlowOrchestrator(FlowStore flows, SessionStore sessions, TransactionTemplate tx, AgentEngine engine) {
         this.flows = flows;
@@ -61,6 +73,11 @@ public final class FlowOrchestrator {
     public void useExternalAgents(ExternalAgentRuns externalAgents) {
         this.externalAgents = externalAgents;
         if (externalAgents != null) externalAgents.onSettled(this::settled);
+    }
+
+    /** 注册流水线到达人工节点或终态时的异步通知回调。 */
+    public void onNotification(Consumer<FlowNotice> listener) {
+        this.onNotification = listener;
     }
 
     /** Trigger the flow: create an item with its hidden session and enter the first node. */
@@ -248,6 +265,26 @@ public final class FlowOrchestrator {
     /** The item stops at its node until the user retries it or picks a branch. */
     private void park(Item item, String detail) {
         flows.updateItem(item.id(), "WAITING", item.nodeKey(), FlowPrompts.clip(detail, 499), item.steps());
+        emitNotice("FLOW_HUMAN", item, item.nodeKey(), detail, List.of());
+    }
+
+    private void emitNotice(String kind, Item item, String nodeName, String detail, List<String> options) {
+        Consumer<FlowNotice> listener = onNotification;
+        if (listener == null) return;
+        String flowName = "";
+        try {
+            flowName = flows.get(item.flowId()).name();
+        } catch (RuntimeException ignored) {
+            flowName = item.flowId();
+        }
+        var notice = new FlowNotice(kind, flowName, item.id(), item.title(), nodeName, detail, options);
+        Thread.ofVirtual().start(() -> {
+            try {
+                listener.accept(notice);
+            } catch (RuntimeException ignored) {
+                // Notification failure never interrupts flow execution.
+            }
+        });
     }
 
     /** Move the item onto a node: finish at an end, wait at a human node, or start the agent's run. */
@@ -258,6 +295,7 @@ public final class FlowOrchestrator {
         if (steps > MAX_STEPS) {
             update(() -> flows.updateItem(
                     itemId, "FAILED", item.nodeKey(), "已超过最多 " + MAX_STEPS + " 步，流程可能陷入了循环", item.steps()));
+            emitNotice("FLOW_FAILED", item, node.name(), "已超过最多 " + MAX_STEPS + " 步，流程可能陷入了循环", List.of());
             return;
         }
         if (node.type().equals("END")) {
@@ -265,6 +303,7 @@ public final class FlowOrchestrator {
                 flows.addStep(itemId, nodeKey, node.name(), "END", "DONE", null);
                 flows.updateItem(itemId, "COMPLETED", nodeKey, node.name(), steps);
             });
+            emitNotice("FLOW_DONE", item, node.name(), "流水线已流转至终点「" + node.name() + "」", List.of());
             return;
         }
         if (node.type().equals("HUMAN")) {
@@ -272,6 +311,11 @@ public final class FlowOrchestrator {
                 flows.addStep(itemId, nodeKey, node.name(), "HUMAN", "WAITING", null);
                 flows.updateItem(itemId, "WAITING", nodeKey, "", steps);
             });
+            List<String> options = definition.outgoing(nodeKey).stream()
+                    .map(Edge::label)
+                    .filter(l -> l != null && !l.isBlank())
+                    .toList();
+            emitNotice("FLOW_HUMAN", item, node.name(), "到达人工把关节点「" + node.name() + "」，请审阅并选择下一步", options);
             return;
         }
         Run[] submitted = new Run[1];

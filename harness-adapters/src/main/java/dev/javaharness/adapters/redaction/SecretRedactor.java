@@ -37,7 +37,7 @@ public final class SecretRedactor implements ToolInterceptor {
                 : new WorkspaceTools.Result(result.success(), redacted + NOTICE);
     }
 
-    static String redact(String text) {
+    public static String redact(String text) {
         if (text == null || text.isEmpty()) return text;
         String value = text;
         for (Pattern secret : SECRETS) value = secret.matcher(value).replaceAll(MASK);

@@ -12,11 +12,12 @@ import ApprovalSettings from './ApprovalSettings.vue'
 import MemorySettings from './MemorySettings.vue'
 import BotLanSettings from './bots/BotLanSettings.vue'
 import BotSystemSettings from './bots/BotSystemSettings.vue'
+import ImChannelSettings from './im/ImChannelSettings.vue'
 import UiIcon from './UiIcon.vue'
-const props = defineProps<{ initialProfileId: string; initialSection: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'bots' | 'updates' | 'plugins' | 'agents'; session?: Session; workspaces: Workspace[]; creatingWorkspace: boolean; workspaceDisabled: boolean }>()
+const props = defineProps<{ initialProfileId: string; initialSection: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'bots' | 'updates' | 'plugins' | 'agents'; session?: Session; workspaces: Workspace[]; creatingWorkspace: boolean; workspaceDisabled: boolean }>()
 const currentWorkspace = computed(() => props.workspaces.find(workspace => workspace.id === props.session?.workspaceId))
 const emit = defineEmits<{ close: []; saved: [settings: ModelProfile]; deleted: [id: string]; changed: []; workspaceSaved: [session: Session]; busy: [value: boolean] }>()
-const section = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'plugins' | 'usage' | 'memory' | 'devices' | 'bots' | 'updates'>(props.initialSection === 'agents' ? 'plugins' : props.initialSection)
+const section = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'plugins' | 'usage' | 'memory' | 'devices' | 'im' | 'bots' | 'updates'>(props.initialSection === 'agents' ? 'plugins' : props.initialSection)
 const pageTitle = ref<HTMLElement>()
 const contentRef = ref<HTMLElement>()
 watch(section, () => {
@@ -29,6 +30,7 @@ const sections = [{ id: 'general', label: '常规', icon: 'settings' },
   { id: 'approval', label: '审批', icon: 'shield' },
   { id: 'memory', label: '记忆', icon: 'memory' },
   { id: 'bots', label: 'Bot 与搜索', icon: 'wand' },
+  { id: 'im', label: 'IM 渠道', icon: 'chat' },
   { id: 'devices', label: '局域网设备', icon: 'globe' },
   { id: 'plugins', label: '扩展', icon: 'puzzle' },
   { id: 'usage', label: '使用统计', icon: 'chart' },
@@ -218,6 +220,7 @@ onMounted(() => { pageTitle.value?.focus(); void load() })
           <ApprovalSettings v-if="section === 'approval'" @busy="pluginBusy = $event" />
           <MemorySettings v-if="section === 'memory'" @busy="pluginBusy = $event" />
           <BotSystemSettings v-if="section === 'bots'" @busy="pluginBusy = $event" />
+          <ImChannelSettings v-if="section === 'im'" :workspaces="props.workspaces" @busy="pluginBusy = $event" />
           <BotLanSettings v-if="section === 'devices'" @busy="pluginBusy = $event" />
           <section v-show="section === 'models'" class="provider-console" aria-label="自定义提供商与模型">
             <aside class="provider-rail" aria-label="自定义提供商">

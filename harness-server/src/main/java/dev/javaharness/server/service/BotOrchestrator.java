@@ -78,6 +78,17 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
 
     public record ActiveChatStream(String botId, String runId, String status, String output) {}
 
+    public record TaskOutcome(
+            String taskId,
+            String botId,
+            String botName,
+            String title,
+            boolean routine,
+            boolean completed,
+            String finalStatus,
+            String output,
+            String errorDetail) {}
+
     private record ResolvedModel(ModelSelection selection, String modelLabel, String fallbackFrom) {}
 
     private record ActiveChat(String botId, String runId, String modelLabel, String fallbackFrom) {}
@@ -123,6 +134,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
     private CommandService commands;
     private ComposerInputService composerInputs;
     private LocalSecretCipher secretCipher;
+    private volatile java.util.function.Consumer<TaskOutcome> onTaskOutcome;
     private volatile boolean closed;
 
     public void useExternalAgents(ExternalAgentRuns externalAgents) {
@@ -160,6 +172,10 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
 
     public void useSecretCipher(LocalSecretCipher secretCipher) {
         this.secretCipher = secretCipher;
+    }
+
+    public void onTaskOutcome(java.util.function.Consumer<TaskOutcome> listener) {
+        this.onTaskOutcome = listener;
     }
 
     private void onExternalRunSettled(Run run) {
@@ -286,7 +302,10 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
         String text = content == null ? "" : content.strip();
         List<String> ids = attachmentIds == null
                 ? List.of()
-                : attachmentIds.stream().filter(s -> s != null && !s.isBlank()).distinct().toList();
+                : attachmentIds.stream()
+                        .filter(s -> s != null && !s.isBlank())
+                        .distinct()
+                        .toList();
         if (text.isEmpty() && ids.isEmpty()) throw new HarnessException("INVALID", "消息或附件不能同时为空");
         if (text.length() > 20_000) throw new HarnessException("INVALID", "消息不能超过 20000 个字符");
         Bot bot = store.getBot(botId);
@@ -370,7 +389,8 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
         for (ActiveChat chat : copy) {
             try {
                 Run run = sessions.run(chat.runId());
-                result.add(new ActiveChatStream(chat.botId(), run.id(), run.status().name(), run.output()));
+                result.add(new ActiveChatStream(
+                        chat.botId(), run.id(), run.status().name(), run.output()));
             } catch (HarnessException ignored) {
                 // Run not visible yet.
             }
@@ -461,7 +481,8 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
             String miniAppId,
             boolean silentTargetChat) {
         if (closed) throw new HarnessException("UNAVAILABLE", "服务正在停止");
-        String cleanTitle = title == null ? "" : title.replaceAll("\\p{Cntrl}", " ").strip();
+        String cleanTitle =
+                title == null ? "" : title.replaceAll("\\p{Cntrl}", " ").strip();
         if (cleanTitle.isEmpty()) cleanTitle = "后台任务";
         if (cleanTitle.length() > 120) cleanTitle = cleanTitle.substring(0, 120);
         String rawInstruction = instruction == null ? "" : instruction.strip();
@@ -535,8 +556,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                 Playbook playbook = launch.playbookId().isBlank() ? null : findPlaybookQuietly(launch.playbookId());
                 String acpPrompt = playbook == null
                         ? launch.instruction()
-                        : "按做法「" + playbook.name() + "」执行：\n" + playbook.steps() + "\n\n任务指令：\n"
-                                + launch.instruction();
+                        : "按做法「" + playbook.name() + "」执行：\n" + playbook.steps() + "\n\n任务指令：\n" + launch.instruction();
                 submission = externalAgents.submitDirect(
                         launch.sessionId(), UUID.randomUUID().toString(), acpPrompt, launch.externalAgentId());
             } else {
@@ -552,8 +572,8 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
             int timeoutMinutes = Math.max(1, store.ensureLimits().taskTimeoutMinutes());
             synchronized (this) {
                 activeTaskRuns.put(launch.taskId(), runId);
-                ScheduledFuture<?> future = deadlines.schedule(
-                        () -> timeoutTask(launch.taskId(), runId), timeoutMinutes, TimeUnit.MINUTES);
+                ScheduledFuture<?> future =
+                        deadlines.schedule(() -> timeoutTask(launch.taskId(), runId), timeoutMinutes, TimeUnit.MINUTES);
                 taskTimers.put(launch.taskId(), future);
             }
             writeVoid(() -> store.updateTaskRun(launch.taskId(), runId, "RUNNING"));
@@ -725,7 +745,16 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
             String playbookId,
             String modelProfileId) {
         return toolActions.createRoutineFromTool(
-                botId, name, instruction, scheduleKind, scheduleTime, scheduleWeekday, cron, timezone, playbookId, modelProfileId);
+                botId,
+                name,
+                instruction,
+                scheduleKind,
+                scheduleTime,
+                scheduleWeekday,
+                cron,
+                timezone,
+                playbookId,
+                modelProfileId);
     }
 
     @Override
@@ -849,11 +878,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                     int afterLv = currentLevel(botId);
                     if (afterLv > beforeLv) {
                         pushNotice(
-                                "LEVEL_UP",
-                                botId,
-                                currentBot.name(),
-                                "等级提升",
-                                currentBot.name() + " 升到了 Lv." + afterLv);
+                                "LEVEL_UP", botId, currentBot.name(), "等级提升", currentBot.name() + " 升到了 Lv." + afterLv);
                     } else {
                         pushNotice(
                                 "BOT_REPLIED",
@@ -1074,6 +1099,27 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                     worker.name() + " 的「" + task.title() + "」未跑成：" + BotMessageSupport.clip(errorDetail, 60));
         }
 
+        var outcomeListener = onTaskOutcome;
+        if (outcomeListener != null && !"CANCELLED".equals(finalStatus)) {
+            var outcome = new TaskOutcome(
+                    taskId,
+                    worker.id(),
+                    worker.name(),
+                    task.title(),
+                    task.routineId() != null && !task.routineId().isBlank(),
+                    completed,
+                    finalStatus,
+                    displayOutput,
+                    errorDetail);
+            async.execute(() -> {
+                try {
+                    outcomeListener.accept(outcome);
+                } catch (RuntimeException ignored) {
+                    // Best-effort IM notification.
+                }
+            });
+        }
+
         if (delegated && !closed) {
             String synthesisPrompt = "你委派给 [" + worker.name() + "](bot:" + worker.id() + ") 的后台任务「"
                     + task.title() + "」已结束（状态：" + finalStatus + "）。\n"
@@ -1147,12 +1193,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                         Bot bot = store.getBot(botId);
                         write(() ->
                                 store.saveSummary(botId, throughSeq, turn.text().strip()));
-                        pushNotice(
-                                "COMPACTED",
-                                botId,
-                                bot.name(),
-                                "对话已自动压缩",
-                                "整理了前 " + toCompact.size() + " 条历史消息");
+                        pushNotice("COMPACTED", botId, bot.name(), "对话已自动压缩", "整理了前 " + toCompact.size() + " 条历史消息");
                     }
                 }
             } catch (Exception error) {

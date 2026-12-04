@@ -19,6 +19,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -28,6 +29,7 @@ public final class CommandService {
     private static final Set<String> ACTIVE = Set.of("REVIEWING", "PENDING", "APPROVED", "RUNNING", "STOPPING");
     /** Still waiting for a decision: the reviewer chain or the user may settle it. */
     private static final Set<String> UNDECIDED = Set.of("REVIEWING", "PENDING");
+
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final SessionStore sessions;
@@ -36,6 +38,7 @@ public final class CommandService {
     private volatile ApprovalReviewer reviewer;
     private volatile Path botLibraryRoot;
     private volatile int maxCommandTimeoutSeconds = 300;
+    private volatile Consumer<CommandExecution> onPending;
     private static final RowMapper<CommandExecution> MAPPER = (rs, row) -> new CommandExecution(
             rs.getString("id"),
             rs.getString("run_id"),
@@ -84,6 +87,11 @@ public final class CommandService {
         }
     }
 
+    /** 注册命令进入待人工审批状态时的回调（在存储锁外触发）。 */
+    public void onPending(Consumer<CommandExecution> listener) {
+        this.onPending = listener;
+    }
+
     /** 更新单条命令允许的最大超时秒数（1–1800 秒）。 */
     public void useMaxCommandTimeoutSeconds(int seconds) {
         this.maxCommandTimeoutSeconds = Math.max(10, Math.min(seconds, 1800));
@@ -110,6 +118,7 @@ public final class CommandService {
             String directory,
             String purpose,
             int timeoutSeconds) {
+        CommandExecution created;
         synchronized (sessions) {
             requireRunning(runId, workspace);
             var existing =
@@ -160,8 +169,10 @@ public final class CommandService {
                         OffsetDateTime.now(ZoneOffset.UTC));
                 sessions.commandsUpdated(runId);
             });
-            return get(id);
+            created = get(id);
         }
+        if ("PENDING".equals(created.status())) notifyPending(created);
+        return created;
     }
 
     public CommandExecution approve(String id) {
@@ -256,7 +267,8 @@ public final class CommandService {
     }
 
     /** Run the reviewer chain without holding the store lock; a user decision made meanwhile wins. */
-    private void review(CommandExecution proposal, ModelProvider.Cancellation cancellation) throws InterruptedException {
+    private void review(CommandExecution proposal, ModelProvider.Cancellation cancellation)
+            throws InterruptedException {
         String workspace = effectiveWorkspace(sessions.run(proposal.runId()));
         Path directory = Path.of(proposal.directory());
         String relative = WorkspaceRoots.directories(workspace).stream()
@@ -285,6 +297,7 @@ public final class CommandService {
         } catch (ApprovalReviewer.Abandoned settled) {
             return;
         }
+        CommandExecution escalated = null;
         synchronized (sessions) {
             var value = get(proposal.id());
             if (!value.status().equals("REVIEWING")) return;
@@ -297,8 +310,19 @@ public final class CommandService {
                     settle(value, "APPROVED", null, decision.detail(), "JUDGE");
                 }
                 case REJECT -> settle(value, "REJECTED", null, decision.detail() + "；命令未执行，不要换一种写法重试", "JUDGE");
-                case ASK -> settle(value, "PENDING", null, decision.detail(), null);
+                case ASK -> escalated = settle(value, "PENDING", null, decision.detail(), null);
             }
+        }
+        if (escalated != null) notifyPending(escalated);
+    }
+
+    private void notifyPending(CommandExecution execution) {
+        Consumer<CommandExecution> listener = onPending;
+        if (listener == null) return;
+        try {
+            listener.accept(execution);
+        } catch (RuntimeException ignored) {
+            // Notification failure must never block command execution.
         }
     }
 
@@ -360,8 +384,10 @@ public final class CommandService {
             throw new HarnessException("CONFLICT", "任务已停止或工作区改变，命令不能执行");
         if (!botLibraryAllowed
                 && (!run.workspace().equals(workspace)
-                        || !sessions.snapshot(run.sessionId()).session().workspace().equals(workspace)))
-            throw new HarnessException("CONFLICT", "任务已停止或工作区改变，命令不能执行");
+                        || !sessions.snapshot(run.sessionId())
+                                .session()
+                                .workspace()
+                                .equals(workspace))) throw new HarnessException("CONFLICT", "任务已停止或工作区改变，命令不能执行");
     }
 
     private static Path directory(String workspace, String relative) {

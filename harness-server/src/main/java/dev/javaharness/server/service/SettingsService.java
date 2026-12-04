@@ -4,6 +4,7 @@ import dev.javaharness.adapters.bot.BotWebTools;
 import dev.javaharness.adapters.command.CommandFreeWorkspaceTools;
 import dev.javaharness.adapters.command.CommandService;
 import dev.javaharness.adapters.command.CommandWorkspaceTools;
+import dev.javaharness.adapters.im.ImNotificationTools;
 import dev.javaharness.adapters.model.JtokkitTokenCounter;
 import dev.javaharness.adapters.model.OpenAiChatCompletionProvider;
 import dev.javaharness.adapters.plugins.PluginService;
@@ -57,6 +58,10 @@ public final class SettingsService implements RunConfigurationSource {
     private volatile QuestionService questions;
     // Shared web search configuration supplier; attached once WebSearchConfigResolver exists.
     private volatile java.util.function.Supplier<BotWebTools.SearchConfig> webSearch;
+    // IM isolated session decorator & run settlement observer; attached once ImGatewayService exists.
+    private volatile java.util.function.BiFunction<Session, RunExtension, RunExtension> imDecorator;
+    // Optional send_im_notification tool handler injected into runs.
+    private volatile ImNotificationTools.Notifier imNotifier;
 
     public SettingsService(JdbcSettingsStore store, HarnessSettings initial) {
         this(store, initial, null);
@@ -281,7 +286,7 @@ public final class SettingsService implements RunConfigurationSource {
         if (botDecorator != null) {
             try {
                 var botDecorated = botDecorator.apply(session, extension);
-                if (botDecorated != extension) return botDecorated;
+                if (botDecorated != extension) return wrapIm(session, botDecorated);
             } catch (RuntimeException error) {
                 extension.close();
                 throw error;
@@ -293,13 +298,39 @@ public final class SettingsService implements RunConfigurationSource {
                 webSearch,
                 WorkspaceInstructionsLoader.load(session.workspace()).promptBlock());
         var flowDecorator = flows;
-        if (flowDecorator == null) return interactive;
+        if (flowDecorator != null) {
+            try {
+                interactive = flowDecorator.apply(session, interactive);
+            } catch (RuntimeException error) {
+                interactive.close();
+                throw error;
+            }
+        }
+        return wrapIm(session, interactive);
+    }
+
+    private RunExtension wrapIm(Session session, RunExtension current) {
+        RunExtension wrapped = current;
+        var notifier = imNotifier;
+        if (notifier != null) wrapped = withImNotifier(wrapped, notifier);
+        var decorator = imDecorator;
+        if (decorator == null) return wrapped;
         try {
-            return flowDecorator.apply(session, interactive);
+            return decorator.apply(session, wrapped);
         } catch (RuntimeException error) {
-            interactive.close();
+            wrapped.close();
             throw error;
         }
+    }
+
+    /** Attach IM isolated session decorator and run settlement observer. */
+    public void useImExtension(java.util.function.BiFunction<Session, RunExtension, RunExtension> decorator) {
+        this.imDecorator = decorator;
+    }
+
+    /** Attach the active IM proactive notification tool handler. */
+    public void useImNotifier(ImNotificationTools.Notifier notifier) {
+        this.imNotifier = notifier;
     }
 
     /** Let bots wrap the extension of their chat and background task sessions. */
@@ -348,7 +379,9 @@ public final class SettingsService implements RunConfigurationSource {
                     throws Exception {
                 WorkspaceTools tools = new TodoWorkspaceTools(extension.open(runId, local, cancellation));
                 if (questions != null) tools = new QuestionWorkspaceTools(tools, questions);
-                if (webSearch != null && !tools.definitions().isEmpty() && tools.definitions().size() <= 126) {
+                if (webSearch != null
+                        && !tools.definitions().isEmpty()
+                        && tools.definitions().size() <= 126) {
                     tools = new BotWebTools(tools, webSearch);
                 }
                 return tools;
@@ -360,6 +393,51 @@ public final class SettingsService implements RunConfigurationSource {
 
             public void settled(Run run) {
                 extension.settled(run);
+            }
+
+            public void close() {
+                extension.close();
+            }
+        };
+    }
+
+    private static RunExtension withImNotifier(RunExtension extension, ImNotificationTools.Notifier notifier) {
+        return new RunExtension() {
+            public String snapshot() {
+                return extension.snapshot();
+            }
+
+            public String instructions() {
+                return extension.instructions();
+            }
+
+            public void submitted(String runId) {
+                extension.submitted(runId);
+            }
+
+            public WorkspaceTools open(String runId, WorkspaceTools local, ModelProvider.Cancellation cancellation)
+                    throws Exception {
+                WorkspaceTools tools = extension.open(runId, local, cancellation);
+                if (!tools.definitions().isEmpty() && tools.definitions().size() < 128) {
+                    return new ImNotificationTools(tools, notifier);
+                }
+                return tools;
+            }
+
+            public String context(TokenCounter counter, int maxTokens) {
+                return extension.context(counter, maxTokens);
+            }
+
+            public void settled(Run run) {
+                extension.settled(run);
+            }
+
+            public boolean allowSubagents() {
+                return extension.allowSubagents();
+            }
+
+            public boolean useDefaultGuidance() {
+                return extension.useDefaultGuidance();
             }
 
             public void close() {

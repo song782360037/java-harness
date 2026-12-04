@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -49,6 +50,7 @@ public final class QuestionService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final SessionStore sessions;
+    private volatile Consumer<Question> onPending;
     private final RowMapper<Question> mapper = (rs, row) -> {
         String answer = rs.getString("answer");
         Answer value = answer.isEmpty() ? new Answer(List.of(), "") : read(answer, new TypeReference<>() {});
@@ -75,6 +77,11 @@ public final class QuestionService {
         }
     }
 
+    /** 注册新提问进入待回答状态时的通知回调（在存储锁外触发）。 */
+    public void onPending(Consumer<Question> listener) {
+        this.onPending = listener;
+    }
+
     public List<Question> list(String runId) {
         synchronized (sessions) {
             sessions.run(runId);
@@ -84,10 +91,11 @@ public final class QuestionService {
 
     /** Persist a question of a running run; a retried call id returns the question it already created. */
     public Question ask(String runId, String callId, String question, List<Option> options, boolean multiSelect) {
+        Question created;
         synchronized (sessions) {
             requireRunning(runId);
-            var existing = jdbc.query(
-                    "SELECT * FROM harness_question WHERE run_id=? AND call_id=?", mapper, runId, callId);
+            var existing =
+                    jdbc.query("SELECT * FROM harness_question WHERE run_id=? AND call_id=?", mapper, runId, callId);
             if (!existing.isEmpty()) return existing.getFirst();
             if (question == null || question.isBlank() || question.length() > MAX_QUESTION)
                 throw new HarnessException("INVALID", "question 需为 1–" + MAX_QUESTION + " 个字符");
@@ -101,7 +109,8 @@ public final class QuestionService {
                         || option.description() == null
                         || option.description().length() > MAX_DESCRIPTION)
                     throw new HarnessException(
-                            "INVALID", "选项 label 需为 1–" + MAX_LABEL + " 个字符，description 不超过 " + MAX_DESCRIPTION + " 个字符");
+                            "INVALID",
+                            "选项 label 需为 1–" + MAX_LABEL + " 个字符，description 不超过 " + MAX_DESCRIPTION + " 个字符");
                 if (!labels.add(option.label())) throw new HarnessException("INVALID", "选项 label 不能重复");
             }
             Integer count =
@@ -125,8 +134,17 @@ public final class QuestionService {
                         OffsetDateTime.now(ZoneOffset.UTC));
                 sessions.questionsUpdated(runId);
             });
-            return get(id);
+            created = get(id);
         }
+        Consumer<Question> listener = onPending;
+        if (listener != null) {
+            try {
+                listener.accept(created);
+            } catch (RuntimeException ignored) {
+                // Notification failure must never block model questions.
+            }
+        }
+        return created;
     }
 
     /** Record the user's answer: chosen labels, a free-text note, or both. */
@@ -135,7 +153,8 @@ public final class QuestionService {
             var value = get(id);
             if (!value.status().equals("PENDING")) throw new HarnessException("CONFLICT", "该问题已处理");
             requireRunning(value.runId());
-            if (selected != null && selected.stream().anyMatch(java.util.Objects::isNull)) throw new HarnessException("INVALID", "选项不能为空");
+            if (selected != null && selected.stream().anyMatch(java.util.Objects::isNull))
+                throw new HarnessException("INVALID", "选项不能为空");
             List<String> chosen = selected == null ? List.of() : List.copyOf(selected);
             String text = note == null ? "" : note.strip();
             if (chosen.isEmpty() && text.isEmpty()) throw new HarnessException("INVALID", "请选择一个选项或填写回答");
@@ -214,16 +233,16 @@ public final class QuestionService {
     }
 
     private void requireRunning(String runId) {
-        if (sessions.run(runId).status() != RunStatus.RUNNING)
-            throw new HarnessException("CONFLICT", "任务已停止，不能再提问或回答");
+        if (sessions.run(runId).status() != RunStatus.RUNNING) throw new HarnessException("CONFLICT", "任务已停止，不能再提问或回答");
     }
 
     private static WorkspaceTools.Result result(Question value) {
         return switch (value.status()) {
-            case "ANSWERED" -> new WorkspaceTools.Result(
-                    true,
-                    "用户回答：" + (value.selected().isEmpty() ? "（未选择选项）" : String.join("；", value.selected()))
-                            + (value.note().isEmpty() ? "" : "\n补充说明：" + value.note()));
+            case "ANSWERED" ->
+                new WorkspaceTools.Result(
+                        true,
+                        "用户回答：" + (value.selected().isEmpty() ? "（未选择选项）" : String.join("；", value.selected()))
+                                + (value.note().isEmpty() ? "" : "\n补充说明：" + value.note()));
             case "SKIPPED" -> new WorkspaceTools.Result(false, "用户跳过了这个问题；请按你的最佳判断继续，并在回答中说明所做的假设，不要重复提问。");
             default -> new WorkspaceTools.Result(false, value.detail().isEmpty() ? "问题未获回答" : value.detail());
         };

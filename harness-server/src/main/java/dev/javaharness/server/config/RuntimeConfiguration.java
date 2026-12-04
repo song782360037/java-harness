@@ -9,6 +9,7 @@ import dev.javaharness.adapters.bot.BotLanStore;
 import dev.javaharness.adapters.bot.BotStore;
 import dev.javaharness.adapters.command.CommandService;
 import dev.javaharness.adapters.flow.FlowStore;
+import dev.javaharness.adapters.im.ImChannelStore;
 import dev.javaharness.adapters.memory.JdbcMemoryStore;
 import dev.javaharness.adapters.plugins.PluginService;
 import dev.javaharness.adapters.question.QuestionService;
@@ -39,6 +40,7 @@ import dev.javaharness.server.service.ExternalAgentRuns;
 import dev.javaharness.server.service.FlowOrchestrator;
 import dev.javaharness.server.service.FlowService;
 import dev.javaharness.server.service.GitChangesService;
+import dev.javaharness.server.service.ImGatewayService;
 import dev.javaharness.server.service.LlmApprovalJudge;
 import dev.javaharness.server.service.MemoryService;
 import dev.javaharness.server.service.PromptOptimizationService;
@@ -137,8 +139,7 @@ public class RuntimeConfiguration {
 
     @Bean
     @DependsOnDatabaseInitialization
-    GitChangesService gitChangesService(
-            JdbcTemplate jdbc, WorktreeService worktrees, SessionStore sessions) {
+    GitChangesService gitChangesService(JdbcTemplate jdbc, WorktreeService worktrees, SessionStore sessions) {
         return new GitChangesService(new GitChangesManager(), new GitWorktreeStore(jdbc), worktrees, sessions);
     }
 
@@ -396,21 +397,15 @@ public class RuntimeConfiguration {
         Path libRoot = Path.of(libraryDirectory);
         commands.useBotLibraryRoot(libRoot);
         var orchestrator = new BotOrchestrator(
-                new BotStore(jdbc),
-                sessions,
-                new TransactionTemplate(transactions),
-                engine,
-                settings,
-                libRoot);
+                new BotStore(jdbc), sessions, new TransactionTemplate(transactions), engine, settings, libRoot);
         orchestrator.useExternalAgents(externalAgents);
         orchestrator.useMemories(memories);
         orchestrator.useCommands(commands);
         orchestrator.useComposerInputs(composerInputs);
         orchestrator.useSecretCipher(new LocalSecretCipher(Path.of(keyFile)));
         settings.useBots(orchestrator::decorate);
-        settings.useWebSearch(
-                new WebSearchConfigResolver(new BotStore(jdbc), settings, new LocalSecretCipher(Path.of(keyFile)))
-                        ::currentConfig);
+        settings.useWebSearch(new WebSearchConfigResolver(
+                new BotStore(jdbc), settings, new LocalSecretCipher(Path.of(keyFile)))::currentConfig);
         return orchestrator;
     }
 
@@ -544,6 +539,54 @@ public class RuntimeConfiguration {
         return event -> lanServer.startIfEnabled();
     }
 
+    @Bean(destroyMethod = "close")
+    @DependsOnDatabaseInitialization
+    ImGatewayService imGatewayService(
+            JdbcTemplate jdbc,
+            PlatformTransactionManager transactions,
+            SessionStore sessions,
+            AgentEngine engine,
+            SettingsService settings,
+            BotOrchestrator botOrchestrator,
+            FlowOrchestrator flowOrchestrator,
+            CommandService commands,
+            QuestionService questions,
+            FileChangeService fileChanges,
+            ComposerInputService composerInputs,
+            @Value("${harness.settings.key-file}") String keyFile,
+            @Value("${harness.bots.library-directory:./data/bot-library}") String libraryDirectory) {
+        var gateway = new ImGatewayService(
+                new ImChannelStore(jdbc, new LocalSecretCipher(Path.of(keyFile))),
+                sessions,
+                new TransactionTemplate(transactions),
+                engine,
+                settings,
+                new BotStore(jdbc),
+                botOrchestrator,
+                new AutomationStore(jdbc),
+                flowOrchestrator,
+                commands,
+                questions,
+                fileChanges,
+                composerInputs,
+                Path.of(libraryDirectory));
+        settings.useImExtension(gateway::decorateSession);
+        settings.useImNotifier(gateway::notifyFromTool);
+        botOrchestrator.onTaskOutcome(gateway::notifyBotTask);
+        flowOrchestrator.onNotification(gateway::notifyFlow);
+        commands.onPending(gateway::notifyPendingCommand);
+        questions.onPending(gateway::notifyPendingQuestion);
+        return gateway;
+    }
+
+    @Bean
+    ApplicationListener<ApplicationReadyEvent> startImGateway(
+            ImGatewayService imGateway, @Value("${harness.im.enabled:true}") boolean enabled) {
+        return event -> {
+            if (enabled) imGateway.startAll();
+        };
+    }
+
     /** 由桌面壳启动时开启：标准输入关闭即视为桌面壳已退出，随之关闭应用。 */
     @Bean
     @ConditionalOnProperty(name = "harness.desktop.exit-with-parent", havingValue = "true")
@@ -562,8 +605,10 @@ public class RuntimeConfiguration {
             AutomationService automations,
             BotRoutineScheduler botRoutines,
             BotLanServer botLanServer,
+            ImGatewayService imGateway,
             BotOrchestrator bots) {
         return event -> {
+            imGateway.close();
             botLanServer.close();
             automations.close();
             botRoutines.close();
