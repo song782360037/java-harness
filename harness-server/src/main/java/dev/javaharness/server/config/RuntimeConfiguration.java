@@ -8,6 +8,11 @@ import dev.javaharness.adapters.automation.AutomationStore;
 import dev.javaharness.adapters.bot.BotLanStore;
 import dev.javaharness.adapters.bot.BotStore;
 import dev.javaharness.adapters.command.CommandService;
+import dev.javaharness.adapters.desktop.ActiveControlTracker;
+import dev.javaharness.adapters.desktop.CuaDriverBackend;
+import dev.javaharness.adapters.desktop.CuaDriverManager;
+import dev.javaharness.adapters.desktop.DesktopApprovalService;
+import dev.javaharness.adapters.desktop.DesktopControlStore;
 import dev.javaharness.adapters.flow.FlowStore;
 import dev.javaharness.adapters.im.ImChannelStore;
 import dev.javaharness.adapters.memory.JdbcMemoryStore;
@@ -34,6 +39,7 @@ import dev.javaharness.server.service.BotRoutineScheduler;
 import dev.javaharness.server.service.BotService;
 import dev.javaharness.server.service.BotSkillService;
 import dev.javaharness.server.service.ComposerInputService;
+import dev.javaharness.server.service.DesktopControlService;
 import dev.javaharness.server.service.DesktopUpdateGate;
 import dev.javaharness.server.service.ExternalAgentCatalog;
 import dev.javaharness.server.service.ExternalAgentRuns;
@@ -52,6 +58,7 @@ import dev.javaharness.server.service.UsageStatisticsService;
 import dev.javaharness.server.service.WebSearchConfigResolver;
 import dev.javaharness.server.service.WorktreeService;
 import dev.javaharness.server.web.EventController;
+import dev.javaharness.spi.desktop.ComputerUseBackend;
 import dev.javaharness.spi.run.AgentEngine;
 import dev.javaharness.spi.run.RunConfigurationSource;
 import dev.javaharness.spi.session.SessionStore;
@@ -392,6 +399,7 @@ public class RuntimeConfiguration {
             MemoryService memories,
             CommandService commands,
             ComposerInputService composerInputs,
+            UnattendedSubmissions unattended,
             @Value("${harness.settings.key-file}") String keyFile,
             @Value("${harness.bots.library-directory:./data/bot-library}") String libraryDirectory) {
         Path libRoot = Path.of(libraryDirectory);
@@ -402,6 +410,7 @@ public class RuntimeConfiguration {
         orchestrator.useMemories(memories);
         orchestrator.useCommands(commands);
         orchestrator.useComposerInputs(composerInputs);
+        orchestrator.useUnattended(unattended);
         orchestrator.useSecretCipher(new LocalSecretCipher(Path.of(keyFile)));
         settings.useBots(orchestrator::decorate);
         settings.useWebSearch(new WebSearchConfigResolver(
@@ -416,7 +425,8 @@ public class RuntimeConfiguration {
             PlatformTransactionManager transactions,
             SessionStore sessions,
             BotOrchestrator orchestrator,
-            DesktopUpdateGate updates) {
+            DesktopUpdateGate updates,
+            UnattendedSubmissions unattended) {
         var scheduler = new BotRoutineScheduler(
                 new BotStore(jdbc),
                 sessions,
@@ -425,6 +435,7 @@ public class RuntimeConfiguration {
                 Clock.systemUTC(),
                 ZoneId.systemDefault());
         scheduler.useUpdateGate(updates);
+        scheduler.useUnattended(unattended);
         orchestrator.useRoutines(scheduler);
         return scheduler;
     }
@@ -518,6 +529,7 @@ public class RuntimeConfiguration {
             BotSkillService botSkills,
             CommandService commands,
             ComposerInputService composerInputs,
+            UnattendedSubmissions unattended,
             ObjectMapper json) {
         var server = new BotLanServer(
                 new BotLanStore(jdbc),
@@ -531,6 +543,7 @@ public class RuntimeConfiguration {
                 json);
         server.useComposerInputs(composerInputs);
         server.useSkills(botSkills);
+        server.useUnattended(unattended);
         return server;
     }
 
@@ -598,6 +611,36 @@ public class RuntimeConfiguration {
                 .start();
     }
 
+    /** 本机跨平台桌面控制：托管 MIT cua-driver 进程、7 工具门面、分级审批与急停。 */
+    @Bean(destroyMethod = "close")
+    @DependsOnDatabaseInitialization
+    DesktopControlService desktopControlService(
+            JdbcTemplate jdbc,
+            PlatformTransactionManager transactions,
+            SessionStore sessions,
+            AgentEngine engine,
+            SettingsService settings,
+            ApprovalPolicy approvalPolicy,
+            UnattendedSubmissions unattended,
+            ObjectProvider<ComputerUseBackend> customBackend,
+            @Value("${harness.desktop.drivers-directory:./data/drivers}") String driversDirectory,
+            @Value("${harness.desktop.driver-version:" + CuaDriverManager.DEFAULT_EXPECTED_VERSION + "}")
+                    String driverVersion,
+            @Value("${harness.desktop.release-base-url:" + CuaDriverManager.DEFAULT_DOWNLOAD_BASE_URL + "}")
+                    String releaseBaseUrl) {
+        var tx = new TransactionTemplate(transactions);
+        var store = new DesktopControlStore(jdbc);
+        var approvals = new DesktopApprovalService(store, sessions, tx, approvalPolicy);
+        var driverManager = new CuaDriverManager(Path.of(driversDirectory), driverVersion, releaseBaseUrl);
+        ComputerUseBackend backend =
+                customBackend.getIfAvailable(() -> new CuaDriverBackend(driverManager, store::ensureSettings));
+        var service = new DesktopControlService(
+                store, approvals, driverManager, backend, new ActiveControlTracker(), sessions, tx, engine, unattended);
+        settings.useDesktopControl(service::decorateRun);
+        settings.useKeepRecentToolImageSteps(service::keepRecentScreenshots);
+        return service;
+    }
+
     @Bean
     ApplicationListener<ContextClosedEvent> stopRuntime(
             AgentEngine engine,
@@ -606,8 +649,10 @@ public class RuntimeConfiguration {
             BotRoutineScheduler botRoutines,
             BotLanServer botLanServer,
             ImGatewayService imGateway,
-            BotOrchestrator bots) {
+            BotOrchestrator bots,
+            DesktopControlService desktopControl) {
         return event -> {
+            desktopControl.close();
             imGateway.close();
             botLanServer.close();
             automations.close();

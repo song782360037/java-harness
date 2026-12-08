@@ -6,6 +6,8 @@ import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
+import dev.javaharness.adapters.approval.ApprovalPolicy;
+import dev.javaharness.adapters.approval.ApprovalReviewer;
 import dev.javaharness.adapters.plugins.ExternalToolApprovals;
 import dev.javaharness.adapters.plugins.PluginJson;
 import dev.javaharness.adapters.plugins.PluginPackages;
@@ -20,9 +22,6 @@ import dev.javaharness.spi.model.ModelRequest;
 import dev.javaharness.spi.model.ModelSelection;
 import dev.javaharness.spi.model.ModelTurn;
 import dev.javaharness.spi.model.TokenCounter;
-import dev.javaharness.adapters.approval.ApprovalPolicy;
-import dev.javaharness.adapters.approval.ApprovalReviewer;
-import dev.javaharness.adapters.settings.LocalSecretCipher;
 import dev.javaharness.spi.run.ApprovalMode;
 import dev.javaharness.spi.run.Run;
 import dev.javaharness.spi.run.RunConfiguration;
@@ -87,6 +86,7 @@ class PluginSystemTest {
     AtomicReference<String> customHeader = new AtomicReference<>();
     AtomicBoolean oversizedDirectory = new AtomicBoolean();
     AtomicBoolean singleToolPage = new AtomicBoolean();
+    AtomicReference<List<Map<String, Object>>> callContentOverride = new AtomicReference<>();
 
     @BeforeEach
     void setup() {
@@ -481,7 +481,8 @@ class PluginSystemTest {
             Run run = submit(session, extension, ApprovalMode.SMART);
             WorkspaceTools tools = extension.open(run.id(), WorkspaceTools.disabled(), cancellation());
             assertThat(tools.execute(call(tools), cancellation()).output()).contains("fixture-result");
-            assertThat(plugins.approvals().list(run.id()).getFirst().decidedBy()).isEqualTo("JUDGE");
+            assertThat(plugins.approvals().list(run.id()).getFirst().decidedBy())
+                    .isEqualTo("JUDGE");
             verdict.set(ApprovalPolicy.Verdict.REJECT);
             assertThat(tools.execute(call(tools), cancellation()).success()).isFalse();
             assertThat(calls.get()).isEqualTo(1);
@@ -1189,6 +1190,39 @@ class PluginSystemTest {
         assertThat(plugins.detail(item.id()).activeRuns()).isZero();
     }
 
+    @Test
+    void mcpImageContentIsNormalizedIntoToolResultAndInvalidMimeFailsSafely() throws Exception {
+        var img = new java.awt.image.BufferedImage(120, 60, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var pngOut = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(img, "png", pngOut);
+        String base64Png = java.util.Base64.getEncoder().encodeToString(pngOut.toByteArray());
+
+        var item = plugins.importDirectory(pkg("1.0.0", true).toString(), "local");
+        trust(enable(item, List.of("report/report"), Map.of()));
+        Session session = session();
+        try (var extension = plugins.prepare(session, "test")) {
+            Run run = submit(session, extension);
+            WorkspaceTools tools = extension.open(run.id(), WorkspaceTools.disabled(), cancellation());
+
+            callContentOverride.set(List.of(
+                    Map.of("type", "text", "text", "screenshot captured"),
+                    Map.of("type", "image", "data", base64Png, "mimeType", "image/png")));
+            WorkspaceTools.Result ok = tools.execute(call(tools), cancellation());
+            assertThat(ok.success()).isTrue();
+            assertThat(ok.output()).contains("screenshot captured", "图片 #1", "image/png", "120x60");
+            assertThat(ok.images()).singleElement().satisfies(image -> {
+                assertThat(image.mediaType()).isEqualTo("image/png");
+                assertThat(image.data()).isNotEmpty();
+            });
+
+            callContentOverride.set(List.of(Map.of("type", "image", "data", base64Png, "mimeType", "image/svg+xml")));
+            WorkspaceTools.Result invalid = tools.execute(call(tools), cancellation());
+            assertThat(invalid.success()).isFalse();
+            assertThat(invalid.images()).isEmpty();
+            assertThat(invalid.output()).contains("工具返回的图片无法处理");
+        }
+    }
+
     void startHttp() throws Exception {
         http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         http.setExecutor(workers);
@@ -1264,8 +1298,12 @@ class PluginSystemTest {
                     case "tools/call" -> {
                         calls.incrementAndGet();
                         if (slow.get()) Thread.sleep(30000);
+                        List<Map<String, Object>> override = callContentOverride.get();
                         yield Map.of(
-                                "content", List.of(Map.of("type", "text", "text", "fixture-result")), "isError", false);
+                                "content",
+                                override != null ? override : List.of(Map.of("type", "text", "text", "fixture-result")),
+                                "isError",
+                                false);
                     }
                     default -> Map.of();
                 };

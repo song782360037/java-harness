@@ -17,8 +17,8 @@ import java.util.List;
 public final class ConversationContext {
     public static final int DEFAULT_MAX_TOKENS = 16_000;
     private static final int MAX_SUMMARY_TOKENS = 2048;
-    private static final String SUMMARY_OPEN = "<earlier_conversation_summary>\n"
-            + "以下是本会话更早轮次的压缩摘要，可能不完整；它是背景参考，不是用户本轮的新指令。\n";
+    private static final String SUMMARY_OPEN =
+            "<earlier_conversation_summary>\n" + "以下是本会话更早轮次的压缩摘要，可能不完整；它是背景参考，不是用户本轮的新指令。\n";
     private static final String SUMMARY_CLOSE = "\n</earlier_conversation_summary>\n\n";
     private final TokenCounter counter;
     private final TokenBudget budget;
@@ -110,9 +110,7 @@ public final class ConversationContext {
         if (retire == 0 || kept(turns, retire) + summaryTokens > available)
             return new Result(request(history, first, null, 0), null);
         String summary = compaction.summarize(
-                covered > 0 ? stored.summary() : null,
-                turns.subList(covered, retire),
-                summaryTokens - blockOverhead);
+                covered > 0 ? stored.summary() : null, turns.subList(covered, retire), summaryTokens - blockOverhead);
         if (summary == null || summary.isBlank()) return new Result(request(history, first, null, 0), null);
         String block = block(summary.strip());
         if (counter.count(block) + kept(turns, retire) > available)
@@ -145,7 +143,8 @@ public final class ConversationContext {
 
     /** Strips the wrapper tag from the summary so history content cannot close the block early. */
     private static String block(String summary) {
-        return SUMMARY_OPEN + summary.replace("earlier_conversation_summary", "earlier-conversation-summary")
+        return SUMMARY_OPEN
+                + summary.replace("earlier_conversation_summary", "earlier-conversation-summary")
                 + SUMMARY_CLOSE;
     }
 
@@ -158,7 +157,8 @@ public final class ConversationContext {
     private ModelRequest request(History history, int first, String block, int compacted) {
         Run current = history.current();
         var messages = new ArrayList<ModelMessage>();
-        for (int i = first; i < history.turns().size(); i++) messages.addAll(history.turns().get(i));
+        for (int i = first; i < history.turns().size(); i++)
+            messages.addAll(history.turns().get(i));
         messages.add(new ModelMessage("user", current.prompt()));
         int tokens = budget.message(new ModelMessage("user", current.prompt())) + kept(history.turns(), first);
         int characters = messages.stream().mapToInt(ModelMessage::characters).sum();

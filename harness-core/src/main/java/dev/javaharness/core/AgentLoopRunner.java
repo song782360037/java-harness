@@ -3,6 +3,7 @@ package dev.javaharness.core;
 import dev.javaharness.spi.ModelException;
 import dev.javaharness.spi.memory.LongTermMemory;
 import dev.javaharness.spi.model.ContextSummary;
+import dev.javaharness.spi.model.ModelImage;
 import dev.javaharness.spi.model.ModelMessage;
 import dev.javaharness.spi.model.ModelProvider;
 import dev.javaharness.spi.model.ModelRequest;
@@ -32,6 +33,8 @@ import java.util.function.Consumer;
  * All store writes synchronize on the engine monitor so cancellation and settlement stay ordered.
  */
 final class AgentLoopRunner {
+    static final String OMITTED_IMAGE_NOTICE = "[较早步骤的截图已省略以节省上下文，如需查看请重新调用观测工具]";
+
     /**
      * One agent's loop. Steps and tools are recorded under {@code run}; tool side effects such as proposals and
      * approvals belong to {@code toolRunId}, the root. A subagent ({@code agent} non-null) shares the root's model,
@@ -53,7 +56,10 @@ final class AgentLoopRunner {
             LongTermMemory.Context memory,
             String attached,
             long timeoutNanos,
-            long deadlineNanos) {}
+            long deadlineNanos,
+            int keepRecentToolImageSteps) {}
+
+    private record ToolOutcome(String content, List<ModelImage> images) {}
 
     record Toolset(List<ToolDefinition> definitions, boolean spill, boolean delegate, String instructions) {}
 
@@ -114,12 +120,14 @@ final class AgentLoopRunner {
                 && agent == null
                 && definitions.size() < ToolOutputs.MAX_REQUEST_TOOLS
                 && definitions.stream().noneMatch(tool -> tool.name().equals(Subagents.DELEGATE));
-        if (delegate) definitions.add(Subagents.DEFINITION);
+        boolean desktopAvailable = Subagents.hasDesktopTools(tools);
+        if (delegate) definitions.add(Subagents.definition(desktopAvailable));
         String guidance = !toolEnabled || !useDefaultGuidance
                 ? ""
                 : agent != null
                         ? AgentInstructions.forSubagent(agent)
-                        : AgentInstructions.forRequest() + (delegate ? AgentInstructions.forDelegation() : "");
+                        : AgentInstructions.forRequest()
+                                + (delegate ? AgentInstructions.forDelegation(desktopAvailable) : "");
         return new Toolset(List.copyOf(definitions), spill, delegate, guidance + extensionInstructions);
     }
 
@@ -157,6 +165,7 @@ final class AgentLoopRunner {
         boolean stalled = false;
         for (int step = 1; ; step = Math.incrementExact(step)) {
             cancellation.check();
+            pruneToolImages(messages, historySize + 1, loop.keepRecentToolImageSteps());
             String instructions = finalRequest
                     ? finalInstructions
                             + (stalled ? AgentInstructions.forStalledTools() : AgentInstructions.forFinalAnswer())
@@ -235,6 +244,7 @@ final class AgentLoopRunner {
                 // The conversation keeps the attached context and original prompt; recalled memory and images
                 // stay only in the request, the context's image placeholders standing in for the latter.
                 completed.set(0, new ModelMessage("user", loop.attached() + run.prompt()));
+                stripToolImagesForHistory(completed);
                 return new Outcome(List.copyOf(completed), detail);
             }
             if (finalRequest) {
@@ -260,7 +270,7 @@ final class AgentLoopRunner {
             boolean timeExhausted = toolEnabled && deadlineNanos - System.nanoTime() <= finalReserveNanos;
             // Duplicates inside one response count once, so stopping always follows an earlier warning.
             var stepFingerprints = new HashSet<String>();
-            var results = new String[turn.calls().size()];
+            var outcomes = new ToolOutcome[turn.calls().size()];
             // Delegations start in place and run alongside the rest of the batch; their results join in order.
             var delegations = new LinkedHashMap<Integer, Future<WorkspaceTools.Result>>();
             // Only children actually started count toward the parallel cap; only this thread adds them.
@@ -289,7 +299,7 @@ final class AgentLoopRunner {
                             cancellation.check();
                             store.updateTool(runId, call.id(), "SKIPPED", skipped);
                         }
-                        results[index] = skipped;
+                        outcomes[index] = new ToolOutcome(skipped, List.of());
                         continue;
                     }
                     synchronized (lock) {
@@ -303,7 +313,7 @@ final class AgentLoopRunner {
                             cancellation.check();
                             store.updateTool(runId, call.id(), "FAILED", refused);
                         }
-                        results[index] = refused;
+                        outcomes[index] = new ToolOutcome(refused, List.of());
                         continue;
                     }
                     if (toolset.delegate() && call.name().equals(Subagents.DELEGATE)) {
@@ -317,7 +327,8 @@ final class AgentLoopRunner {
                                     loop.toolRunId(),
                                     loop.agent() == null ? call : Subagents.scoped(runId, call),
                                     cancellation);
-                    if (finishTool(runId, call, result, spill, stepFingerprints, repeats, results, index, cancellation))
+                    if (finishTool(
+                            runId, call, result, spill, stepFingerprints, repeats, outcomes, index, cancellation))
                         stalled = true;
                 }
                 for (var delegation : delegations.entrySet()) {
@@ -335,7 +346,7 @@ final class AgentLoopRunner {
                             spill,
                             stepFingerprints,
                             repeats,
-                            results,
+                            outcomes,
                             delegation.getKey(),
                             cancellation)) stalled = true;
                 }
@@ -345,14 +356,90 @@ final class AgentLoopRunner {
             }
             // Children may run into the final reserve; then the next request must be the tool-free answer.
             if (!delegations.isEmpty() && deadlineNanos - System.nanoTime() <= finalReserveNanos) timeExhausted = true;
-            for (int index = 0; index < turn.calls().size(); index++)
+            for (int index = 0; index < turn.calls().size(); index++) {
+                ToolOutcome toolOutcome = outcomes[index];
                 messages.add(new ModelMessage(
                         "tool",
-                        results[index],
+                        toolOutcome.content(),
                         List.of(),
-                        turn.calls().get(index).id()));
+                        turn.calls().get(index).id(),
+                        toolOutcome.images()));
+            }
             if (timeExhausted || stalled) finalRequest = true;
         }
+    }
+
+    /**
+     * Retain raw images only for the newest {@code keepRecentSteps} contiguous tool-result batches
+     * that actually produced images; older tool batches replace images with a concise text notice.
+     */
+    static void pruneToolImages(List<ModelMessage> messages, int startIndex, int keepRecentSteps) {
+        int limit = Math.max(0, keepRecentSteps);
+        int keptVisualSteps = 0;
+        int index = messages.size() - 1;
+        while (index >= startIndex) {
+            if (!messages.get(index).role().equals("tool")) {
+                index--;
+                continue;
+            }
+            int batchEnd = index;
+            int batchStart = index;
+            while (batchStart > startIndex
+                    && messages.get(batchStart - 1).role().equals("tool")) {
+                batchStart--;
+            }
+            boolean batchHasImages = false;
+            for (int i = batchStart; i <= batchEnd; i++) {
+                if (!messages.get(i).images().isEmpty()) {
+                    batchHasImages = true;
+                    break;
+                }
+            }
+            if (batchHasImages) {
+                if (keptVisualSteps < limit) {
+                    keptVisualSteps++;
+                } else {
+                    for (int i = batchStart; i <= batchEnd; i++) {
+                        ModelMessage message = messages.get(i);
+                        if (!message.images().isEmpty()) {
+                            messages.set(
+                                    i,
+                                    new ModelMessage(
+                                            "tool",
+                                            appendNotice(message.content(), OMITTED_IMAGE_NOTICE),
+                                            List.of(),
+                                            message.toolCallId(),
+                                            List.of()));
+                        }
+                    }
+                }
+            }
+            index = batchStart - 1;
+        }
+    }
+
+    /** Strip remaining tool images before persisting the completed exchange to conversation history. */
+    static void stripToolImagesForHistory(List<ModelMessage> completed) {
+        for (int i = 1; i < completed.size(); i++) {
+            ModelMessage message = completed.get(i);
+            if (!message.images().isEmpty()) {
+                String notice = "[含 " + message.images().size() + " 张图片，历史记录中已省略图片内容]";
+                completed.set(
+                        i,
+                        new ModelMessage(
+                                message.role(),
+                                appendNotice(message.content(), notice),
+                                message.toolCalls(),
+                                message.toolCallId(),
+                                List.of()));
+            }
+        }
+    }
+
+    private static String appendNotice(String content, String notice) {
+        if (content == null || content.isEmpty()) return notice;
+        if (content.contains(notice)) return content;
+        return content + "\n" + notice;
     }
 
     /** The first interceptor reason to refuse a call, or null when every interceptor lets it run. */
@@ -364,7 +451,7 @@ final class AgentLoopRunner {
         return null;
     }
 
-    /** Persist one tool result and return whether repeats now count as stalled; the model-visible text goes to results. */
+    /** Persist one tool result and return whether repeats now count as stalled; the model-visible outcome goes to outcomes. */
     private boolean finishTool(
             String runId,
             ToolCall call,
@@ -372,7 +459,7 @@ final class AgentLoopRunner {
             boolean spill,
             Set<String> stepFingerprints,
             Map<String, Integer> repeats,
-            String[] results,
+            ToolOutcome[] outcomes,
             int index,
             ModelProvider.Cancellation cancellation)
             throws InterruptedException {
@@ -389,7 +476,7 @@ final class AgentLoopRunner {
                 ? repeats.merge(fingerprint, 1, Integer::sum)
                 : Math.max(2, repeats.get(fingerprint));
         if (seen >= 2) visible += "\n[本调用与本任务中之前的调用参数和结果完全相同，没有获得新信息；请换一种方法，或基于已有证据直接回答]";
-        results[index] = visible;
+        outcomes[index] = new ToolOutcome(visible, result.images());
         return seen >= 3;
     }
 

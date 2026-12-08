@@ -6,7 +6,7 @@ import os from 'node:os'
 import { createHash } from 'node:crypto'
 import yaml from 'js-yaml'
 import { verifyLinuxUpdateArtifacts, verifyUpdateArtifacts } from '../scripts/verify-update.mjs'
-import { extraModules } from '../scripts/prepare-backend.mjs'
+import { cleanReactorClasses, extraModules, mavenPackageArgs, REACTOR_MODULES, replaceDirectoryAtomically } from '../scripts/prepare-backend.mjs'
 import { writeIcons } from '../scripts/icon.mjs'
 import { readUpdatePolicy } from '../src/update-policy.mjs'
 
@@ -99,6 +99,62 @@ test('extraModules includes jdk.crypto.mscapi only on Windows', () => {
   assert.ok(!extraModules('linux').includes('jdk.crypto.mscapi'))
   assert.ok(extraModules('darwin').includes('jdk.crypto.ec'))
   assert.ok(extraModules('linux').includes('jdk.crypto.ec'))
+})
+
+test('cleanReactorClasses removes stale compile outputs across all reactor modules while preserving unrelated target files', async t => {
+  const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'harness-clean-classes-'))
+  t.after(() => fs.rm(repoRoot, { recursive: true, force: true }))
+  for (const mod of REACTOR_MODULES) {
+    await fs.mkdir(path.join(repoRoot, mod, 'target', 'classes', 'dev'), { recursive: true })
+    await fs.writeFile(path.join(repoRoot, mod, 'target', 'classes', 'dev', 'Stale.class'), 'broken')
+    await fs.mkdir(path.join(repoRoot, mod, 'target', 'maven-status'), { recursive: true })
+    await fs.writeFile(path.join(repoRoot, mod, 'target', 'maven-status', 'inputFiles.lst'), 'stale')
+  }
+  const unrelated = path.join(repoRoot, 'harness-server', 'target', 'review-temp', 'hsperfdata_lock')
+  await fs.mkdir(path.dirname(unrelated), { recursive: true })
+  await fs.writeFile(unrelated, 'locked')
+
+  const removed = cleanReactorClasses(repoRoot)
+  assert.equal(removed.length, REACTOR_MODULES.length * 2)
+  for (const mod of REACTOR_MODULES) {
+    await assert.rejects(fs.access(path.join(repoRoot, mod, 'target', 'classes')))
+    await assert.rejects(fs.access(path.join(repoRoot, mod, 'target', 'maven-status')))
+  }
+  assert.equal(await fs.readFile(unrelated, 'utf8'), 'locked')
+  assert.deepEqual(cleanReactorClasses(repoRoot), [])
+
+  const args = mavenPackageArgs()
+  assert.ok(args.includes('clean'))
+  assert.ok(args.includes('package'))
+  assert.ok(args.includes('-Dmaven.clean.failOnError=false'))
+  assert.ok(args.includes('-Pweb'))
+})
+
+test('replaceDirectoryAtomically swaps staged backend cleanly and reports actionable error when locked', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'harness-replace-dir-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const target = path.join(dir, 'backend')
+  const staging = path.join(dir, '.backend-staging')
+  await fs.mkdir(target, { recursive: true })
+  await fs.writeFile(path.join(target, 'harness-server.jar'), 'old')
+  await fs.mkdir(staging, { recursive: true })
+  await fs.writeFile(path.join(staging, 'harness-server.jar'), 'new')
+
+  const lockedFs = {
+    existsSync: () => true,
+    rmSync() {},
+    renameSync() {
+      const err = new Error('locked')
+      err.code = 'EPERM'
+      throw err
+    },
+  }
+  assert.throws(() => replaceDirectoryAtomically(staging, target, lockedFs), /文件正在被占用.*退出运行中的 Java Harness/)
+  assert.equal(await fs.readFile(path.join(target, 'harness-server.jar'), 'utf8'), 'old')
+
+  replaceDirectoryAtomically(staging, target)
+  assert.equal(await fs.readFile(path.join(target, 'harness-server.jar'), 'utf8'), 'new')
+  await assert.rejects(fs.access(`${target}.old`))
 })
 
 test('writeIcons generates valid ICO, ICNS and Linux PNG icon set', async t => {

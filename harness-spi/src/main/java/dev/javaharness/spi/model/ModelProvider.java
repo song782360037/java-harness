@@ -10,6 +10,10 @@ public interface ModelProvider {
     ModelInfo info();
 
     interface Cancellation {
+        Cancellation NONE = () -> {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("interrupted");
+        };
+
         void check() throws InterruptedException;
     }
 

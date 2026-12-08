@@ -1,5 +1,6 @@
 package dev.javaharness.core;
 
+import dev.javaharness.spi.model.ModelImage;
 import dev.javaharness.spi.tool.ToolCall;
 import dev.javaharness.spi.tool.ToolDefinition;
 import dev.javaharness.spi.tool.ToolExecution;
@@ -7,6 +8,7 @@ import dev.javaharness.spi.workspace.WorkspaceTools;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -102,14 +104,40 @@ final class ToolOutputs {
         return Pattern.compile("\"" + key + "\"\\s*:").matcher(arguments).find() ? -1 : fallback;
     }
 
-    /** Digest of a call and its result, so repeat detection does not retain whole outputs. */
+    /** Digest of a call and its result (including any returned images), so repeat detection does not retain whole outputs. */
     static String fingerprint(ToolCall call, WorkspaceTools.Result result) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            String key = call.name() + '\0' + call.arguments() + '\0' + result.success() + '\0' + result.output();
-            return HexFormat.of().formatHex(digest.digest(key.getBytes(StandardCharsets.UTF_8)));
+            updateDigest(digest, call.name());
+            updateDigest(digest, call.arguments());
+            updateDigest(digest, Boolean.toString(result.success()));
+            updateDigest(digest, result.output());
+            if (!result.images().isEmpty()) {
+                updateDigest(digest, Integer.toString(result.images().size()));
+                for (ModelImage image : result.images()) {
+                    updateDigest(digest, image.mediaType());
+                    byte[] imageHash = MessageDigest.getInstance("SHA-256").digest(decodeImageBytes(image.data()));
+                    digest.update(imageHash);
+                    digest.update((byte) 0);
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException error) {
             throw new IllegalStateException("SHA-256 is required by every Java platform", error);
+        }
+    }
+
+    private static void updateDigest(MessageDigest digest, String value) {
+        digest.update(value.getBytes(StandardCharsets.UTF_8));
+        digest.update((byte) 0);
+    }
+
+    private static byte[] decodeImageBytes(String base64) {
+        if (base64 == null || base64.isEmpty()) return new byte[0];
+        try {
+            return Base64.getDecoder().decode(base64);
+        } catch (IllegalArgumentException ignored) {
+            return base64.getBytes(StandardCharsets.UTF_8);
         }
     }
 }

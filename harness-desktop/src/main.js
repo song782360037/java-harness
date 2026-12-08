@@ -1,5 +1,5 @@
 // 桌面壳主进程：拉起后端并加载工作台；关窗收起托盘，明确退出时关闭后端。
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, screen, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -11,6 +11,7 @@ import { DesktopUpdates } from './updates.mjs'
 import { backupUpdateData, closeBackendForUpdate } from './update-backup.mjs'
 import { readUpdatePolicy } from './update-policy.mjs'
 import { createTaskActivity } from './task-activity.mjs'
+import { createDesktopControl } from './desktop-control.mjs'
 import { createStartupPreferencesStore, resolveDesktopSplashMode } from './startup-preferences.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -28,6 +29,7 @@ let updates = null
 let updateShutdown = false
 let installReady = false
 let taskActivity = null
+let desktopControl = null
 let exitRequested = false
 let pendingTask = null
 let taskNavigationReady = false
@@ -71,6 +73,17 @@ async function start() {
     pendingSplashMode = resolveDesktopSplashMode(startup.enabled, Date.now() - loadingStartedAt)
     initializeUpdates()
     taskActivity = createTaskActivity({ app, ipcMain, url: backendUrl, getWindow: () => mainWindow, showWindow, openTask })
+    desktopControl = createDesktopControl({
+      BrowserWindow,
+      globalShortcut,
+      ipcMain,
+      Notification,
+      screen,
+      shell,
+      backendUrl,
+      getWindow: () => mainWindow,
+      showWindow,
+    })
     await mainWindow.loadURL(backendUrl)
   } catch (error) {
     fatal('Java Harness 启动失败', error.message)
@@ -152,6 +165,7 @@ function createWindow(startup = { enabled: true, style: 'orbital' }) {
   window.on('session-end', () => backend?.stdin.end())
   window.on('closed', () => {
     mainWindow = null
+    desktopControl?.destroyOverlay()
   })
   window.on('close', event => {
     if (updates?.snapshot().phase === 'installing' && !installReady) { event.preventDefault(); return }
@@ -339,4 +353,4 @@ app.on('before-quit', (event) => {
   })
   child.stdin.end()
 })
-app.on('will-quit', () => { taskActivity?.stop(); updates?.stop() })
+app.on('will-quit', () => { desktopControl?.stop(); taskActivity?.stop(); updates?.stop() })

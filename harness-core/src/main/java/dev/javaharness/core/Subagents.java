@@ -21,12 +21,15 @@ final class Subagents {
     static final String DELEGATE = "delegate_task";
     static final String EXPLORE = "explore";
     static final String GENERAL = "general";
+    static final String DESKTOP = "desktop";
+    static final String DESKTOP_PREFIX = "desktop_";
     static final int MAX_DESCRIPTION = 60;
     // A batch launches at most this many subagents at once; extra calls are skipped for a later response.
     static final int MAX_PARALLEL = 4;
     private static final String COMMAND = "propose_command";
     // Only the root talks to the user: questions and the progress checklist stay with it.
     private static final Set<String> ROOT_ONLY = Set.of(COMMAND, "ask_user_question", "update_todos");
+    // Read-only code/web explorer; intentionally excludes desktop_* tools.
     private static final Set<String> READ_ONLY = Set.of(
             "read_file",
             "list_directory",
@@ -38,6 +41,7 @@ final class Subagents {
             "web_fetch",
             "load_skill",
             "read_plugin_resource");
+    private static final Set<String> DESKTOP_EXTRAS = Set.of(ToolOutputs.READ, "load_skill", "read_plugin_resource");
 
     private Subagents() {}
 
@@ -65,10 +69,49 @@ final class Subagents {
                     "additionalProperties",
                     false));
 
+    static final ToolDefinition DEFINITION_WITH_DESKTOP = new ToolDefinition(
+            DELEGATE,
+            "把一个独立的子任务交给子智能体，在全新的上下文中完成，只返回它的最终回答。"
+                    + "子智能体看不到当前对话，prompt 必须写清目标、范围、已知线索和期望的回答形式。"
+                    + "同一次响应中的多个 delegate_task 会并行执行（最多 " + MAX_PARALLEL + " 个）。"
+                    + "agent=explore：只读探索，查找文件、追踪调用链、收集证据，不能修改文件；"
+                    + "agent=general：可以读取、生成待用户审核的文件修改提案，并使用已启用的插件工具（审批规则与当前任务相同）；"
+                    + "agent=desktop：桌面控制子智能体，专用于观测与操控本机桌面应用窗口（desktop_* 工具），在独立上下文中完成多步 GUI 操作并返回精炼结果。"
+                    + "子智能体都不能运行构建或测试命令，也不能再委派。",
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "agent",
+                            Map.of("type", "string", "enum", List.of(EXPLORE, GENERAL, DESKTOP)),
+                            "description",
+                            Map.of("type", "string", "maxLength", MAX_DESCRIPTION, "description", "3–10 个字的任务标签"),
+                            "prompt",
+                            Map.of("type", "string", "description", "交给子智能体的完整任务说明")),
+                    "required",
+                    List.of("agent", "description", "prompt"),
+                    "additionalProperties",
+                    false));
+
+    static boolean hasDesktopTools(WorkspaceTools tools) {
+        return tools != null
+                && tools.definitions().stream()
+                        .anyMatch(definition -> definition.name().startsWith(DESKTOP_PREFIX));
+    }
+
+    static ToolDefinition definition(boolean desktopEnabled) {
+        return desktopEnabled ? DEFINITION_WITH_DESKTOP : DEFINITION;
+    }
+
     record Request(String agent, String description, String prompt) {}
 
     /** Validate the delegation arguments; the message explains the first problem to the model. */
     static Request parse(String arguments) {
+        return parse(arguments, false);
+    }
+
+    static Request parse(String arguments, boolean desktopEnabled) {
         Map<String, String> values = strings(arguments);
         if (values == null) throw new IllegalArgumentException("参数需为只含字符串字段的 JSON 对象");
         if (!Set.of("agent", "description", "prompt").containsAll(values.keySet()))
@@ -76,19 +119,31 @@ final class Subagents {
         String agent = values.getOrDefault("agent", "");
         String description = values.getOrDefault("description", "").strip();
         String prompt = values.getOrDefault("prompt", "").strip();
-        if (!agent.equals(EXPLORE) && !agent.equals(GENERAL))
-            throw new IllegalArgumentException("agent 需为 " + EXPLORE + " 或 " + GENERAL);
+        boolean validAgent =
+                agent.equals(EXPLORE) || agent.equals(GENERAL) || (desktopEnabled && agent.equals(DESKTOP));
+        if (!validAgent)
+            throw new IllegalArgumentException(
+                    desktopEnabled
+                            ? "agent 需为 " + EXPLORE + "、" + GENERAL + " 或 " + DESKTOP
+                            : "agent 需为 " + EXPLORE + " 或 " + GENERAL);
         if (description.isEmpty() || description.length() > MAX_DESCRIPTION)
             throw new IllegalArgumentException("description 需为 1–" + MAX_DESCRIPTION + " 个字符");
         if (prompt.isEmpty()) throw new IllegalArgumentException("prompt 不能为空");
         return new Request(agent, description, prompt);
     }
 
-    /** Tools of the root visible to one built-in agent: explore keeps read-only tools, general drops root-only ones. */
+    /**
+     * Tools of the root visible to one built-in agent: explore keeps read-only tools (excluding desktop_*),
+     * desktop keeps desktop_* plus read_tool_output/load_skill/read_plugin_resource, and general drops root-only ones.
+     */
     static WorkspaceTools tools(WorkspaceTools root, String agent) {
         return new WorkspaceTools() {
             boolean allowed(String name) {
-                return agent.equals(EXPLORE) ? READ_ONLY.contains(name) : !ROOT_ONLY.contains(name);
+                return switch (agent) {
+                    case EXPLORE -> READ_ONLY.contains(name);
+                    case DESKTOP -> name.startsWith(DESKTOP_PREFIX) || DESKTOP_EXTRAS.contains(name);
+                    default -> !ROOT_ONLY.contains(name);
+                };
             }
 
             public String workspace() {
@@ -121,7 +176,9 @@ final class Subagents {
      * so the child run id keeps calls of different agents apart; long ids are hashed to fit 128 characters.
      */
     static ToolCall scoped(String childRunId, ToolCall call) {
-        String id = call.id().length() <= 127 - childRunId.length() ? call.id() : sha256(call.id()).substring(0, 32);
+        String id = call.id().length() <= 127 - childRunId.length()
+                ? call.id()
+                : sha256(call.id()).substring(0, 32);
         return new ToolCall(childRunId + ":" + id, call.name(), call.arguments());
     }
 

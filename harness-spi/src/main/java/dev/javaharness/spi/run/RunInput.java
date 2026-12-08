@@ -15,7 +15,8 @@ public record RunInput(String context, List<ModelImage> images) {
     public RunInput {
         Objects.requireNonNull(context);
         images = images == null ? List.of() : List.copyOf(images);
-        if (!context.isEmpty() && !context.startsWith(TAG)) throw new IllegalArgumentException("Invalid attached context");
+        if (!context.isEmpty() && !context.startsWith(TAG))
+            throw new IllegalArgumentException("Invalid attached context");
     }
 
     public boolean empty() {

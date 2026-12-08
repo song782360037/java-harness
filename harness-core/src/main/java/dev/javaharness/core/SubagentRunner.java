@@ -73,7 +73,7 @@ final class SubagentRunner {
             throws InterruptedException {
         Subagents.Request request;
         try {
-            request = Subagents.parse(call.arguments());
+            request = Subagents.parse(call.arguments(), Subagents.hasDesktopTools(parent.tools()));
         } catch (IllegalArgumentException error) {
             return CompletableFuture.completedFuture(new WorkspaceTools.Result(false, error.getMessage()));
         }
@@ -139,7 +139,8 @@ final class SubagentRunner {
                     LongTermMemory.Context.EMPTY,
                     "",
                     timeoutNanos,
-                    deadlineNanos));
+                    deadlineNanos,
+                    parent.keepRecentToolImageSteps()));
         } catch (InterruptedException error) {
             failure = "执行被中断";
         } catch (ModelException error) {

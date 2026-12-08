@@ -3,7 +3,7 @@ package dev.javaharness.spi.model;
 import java.util.Objects;
 import java.util.Set;
 
-/** 用户消息携带的一张图片；data 为 Base64，保存的请求快照中为空串以免重复存储图片内容。 */
+/** 用户或工具消息携带的一张图片；data 为 Base64，保存的请求快照中为空串以免重复存储图片内容。 */
 public record ModelImage(String name, String mediaType, String data) {
     public static final Set<String> MEDIA_TYPES = Set.of("image/png", "image/jpeg", "image/webp", "image/gif");
 

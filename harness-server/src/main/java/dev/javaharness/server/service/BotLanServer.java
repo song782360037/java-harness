@@ -114,6 +114,7 @@ public final class BotLanServer implements AutoCloseable {
 
     private volatile ComposerInputService composerInputs;
     private volatile BotSkillService skillService;
+    private volatile UnattendedSubmissions unattended;
     private HttpServer server;
     private int boundPort;
     private PendingPairing pending;
@@ -148,6 +149,10 @@ public final class BotLanServer implements AutoCloseable {
 
     public void useSkills(BotSkillService skillService) {
         this.skillService = skillService;
+    }
+
+    public void useUnattended(UnattendedSubmissions unattended) {
+        this.unattended = unattended;
     }
 
     public synchronized void startIfEnabled() {
@@ -413,11 +418,17 @@ public final class BotLanServer implements AutoCloseable {
             if ("POST".equals(method) && parts.length == 2) {
                 if ("toggle".equals(parts[1])) {
                     JsonNode body = readJson(exchange);
-                    sendJson(exchange, 200, routines.toggle(parts[0], body.path("enabled").asBoolean(true)));
+                    sendJson(
+                            exchange,
+                            200,
+                            routines.toggle(parts[0], body.path("enabled").asBoolean(true)));
                     return;
                 }
                 if ("run".equals(parts[1])) {
-                    sendJson(exchange, 202, routines.runNow(parts[0]));
+                    var started = unattended != null
+                            ? unattended.runAsLanCompanion(() -> routines.runNow(parts[0]))
+                            : routines.runNow(parts[0]);
+                    sendJson(exchange, 202, started);
                     return;
                 }
             }
@@ -458,23 +469,15 @@ public final class BotLanServer implements AutoCloseable {
                         ? body.get("quoteSeq").asLong()
                         : null;
                 List<String> attachmentIds = readStringList(body.path("attachmentIds"));
-                String attachmentsJson = body.has("attachmentsJson") && !body.get("attachmentsJson").isNull()
+                String attachmentsJson = body.has("attachmentsJson")
+                                && !body.get("attachmentsJson").isNull()
                         ? body.get("attachmentsJson").asText()
                         : null;
                 String viewingMiniAppId = body.path("viewingMiniAppId").asText("");
                 boolean fromMiniApp = body.path("fromMiniApp").asBoolean(false);
-                sendJson(
-                        exchange,
-                        202,
-                        orchestrator.postMessage(
-                                botId,
-                                reqId,
-                                content,
-                                quoteSeq,
-                                attachmentIds,
-                                attachmentsJson,
-                                viewingMiniAppId,
-                                fromMiniApp));
+                Supplier<BotOrchestrator.PostResult> postCall = () -> orchestrator.postMessage(
+                        botId, reqId, content, quoteSeq, attachmentIds, attachmentsJson, viewingMiniAppId, fromMiniApp);
+                sendJson(exchange, 202, unattended != null ? unattended.runAsLanCompanion(postCall) : postCall.get());
                 return true;
             }
             if ("POST".equals(method) && "stop".equals(action)) {
@@ -560,14 +563,18 @@ public final class BotLanServer implements AutoCloseable {
         }
         if ("POST".equals(method) && parts.length == 2 && "restore".equals(parts[1])) {
             JsonNode body = readJson(exchange);
-            sendJson(exchange, 200, miniApps.restoreVersion(parts[0], body.path("version").asInt()));
+            sendJson(
+                    exchange,
+                    200,
+                    miniApps.restoreVersion(parts[0], body.path("version").asInt()));
             return true;
         }
         if ("GET".equals(method) && parts.length == 2 && "export".equals(parts[1])) {
             String verParam = queryParam(exchange.getRequestURI().getRawQuery(), "version");
             Integer ver = verParam.isBlank() ? null : parsePositiveInt(verParam, "版本号无效");
             BotMiniAppService.ExportFile exported = miniApps.exportStandaloneHtml(parts[0], ver);
-            String encoded = URLEncoder.encode(exported.filename(), StandardCharsets.UTF_8).replace("+", "%20");
+            String encoded = URLEncoder.encode(exported.filename(), StandardCharsets.UTF_8)
+                    .replace("+", "%20");
             exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename*=UTF-8''" + encoded);
             sendBytes(exchange, 200, "application/octet-stream", exported.bytes());
             return true;
@@ -639,7 +646,8 @@ public final class BotLanServer implements AutoCloseable {
                 var activeKeys = new HashMap<String, Boolean>();
                 for (var stream : activeStreams) {
                     activeKeys.put(stream.botId(), Boolean.TRUE);
-                    String sig = stream.runId() + ":" + stream.status() + ":" + stream.output().length();
+                    String sig = stream.runId() + ":" + stream.status() + ":"
+                            + stream.output().length();
                     if (!sig.equals(lastStreamSignature.get(stream.botId()))) {
                         writeSseEvent(out, "bot-stream", json.writeValueAsString(stream));
                         lastStreamSignature.put(stream.botId(), sig);
@@ -650,7 +658,8 @@ public final class BotLanServer implements AutoCloseable {
                 String current = bots.globalVersion();
                 if (!current.equals(version)) {
                     var freshNotices = orchestrator.recentNotices(lastNoticeId);
-                    if (!freshNotices.isEmpty()) lastNoticeId = freshNotices.getLast().id();
+                    if (!freshNotices.isEmpty())
+                        lastNoticeId = freshNotices.getLast().id();
                     writeSseEvent(
                             out,
                             "bot-event",

@@ -165,7 +165,11 @@ final class BotMessageSupport {
     static String buildUserPrompt(String text, Long quoteSeq, String quotePreview, String libraryNote) {
         var sb = new StringBuilder();
         if (quoteSeq != null && !quotePreview.isBlank()) {
-            sb.append("[引用消息 #").append(quoteSeq).append("：").append(quotePreview).append("]\n\n");
+            sb.append("[引用消息 #")
+                    .append(quoteSeq)
+                    .append("：")
+                    .append(quotePreview)
+                    .append("]\n\n");
         }
         if (!text.isEmpty()) {
             sb.append(text);
@@ -191,7 +195,11 @@ final class BotMessageSupport {
             Task task, Bot worker, boolean delegated, boolean completed, String output, String errorDetail) {
         var sb = new StringBuilder();
         if (delegated) {
-            sb.append("[").append(worker.name()).append("](bot:").append(worker.id()).append(") ");
+            sb.append("[")
+                    .append(worker.name())
+                    .append("](bot:")
+                    .append(worker.id())
+                    .append(") ");
         }
         sb.append(completed ? "完成了后台任务" : "后台任务未完成")
                 .append("「")
@@ -256,6 +264,13 @@ final class BotMessageSupport {
             case "propose_command" -> "执行命令（按策略审批）…";
             case "read_file", "list_directory", "search_files" -> "检索工作区代码…";
             case "write_file", "edit_file" -> "修改工作区文件…";
+            case "desktop_windows" -> "查看本机桌面窗口…";
+            case "desktop_observe" -> "观测桌面界面与截图…";
+            case "desktop_click" -> "执行桌面点击（按策略审批）…";
+            case "desktop_type" -> "向桌面应用输入文本…";
+            case "desktop_key" -> "发送桌面快捷键…";
+            case "desktop_scroll" -> "滚动或拖拽桌面界面…";
+            case "desktop_app" -> "控制本机桌面应用…";
             default -> toolName.contains("__") ? "调用扩展工具 " + toolName + "…" : "调用工具 " + toolName + "…";
         };
     }

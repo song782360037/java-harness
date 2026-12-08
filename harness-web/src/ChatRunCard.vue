@@ -5,6 +5,7 @@ import { isImage, type Attachment } from './composer'
 import { workspaceSummary } from './workspaces'
 import ArtifactCards from './ArtifactCards.vue'
 import Commands from './Commands.vue'
+import DesktopApprovals from './DesktopApprovals.vue'
 import ExternalAgentRequests from './ExternalAgentRequests.vue'
 import FileChanges from './FileChanges.vue'
 import MemoryUsage from './MemoryUsage.vue'
@@ -28,6 +29,7 @@ const props = defineProps<{
   changeRevision: number
   commandRevision: number
   questionRevision: number
+  desktopApprovalRevision: number
 }>()
 
 const emit = defineEmits<{
@@ -46,15 +48,18 @@ const answer = ref<string>()
 const questionActivity = ref('')
 const commandActivity = ref('')
 const pluginActivity = ref('')
+const desktopActivity = ref('')
 const copied = ref(false)
 const copyError = ref('')
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 
 const active = computed(() => isActive(props.run))
+const desktopActive = computed(() => props.run.status === 'RUNNING' || (props.subagents ?? []).some(sub => sub.run.status === 'RUNNING'))
+const subagentRunIds = computed(() => (props.subagents ?? []).map(sub => sub.run.id))
 const effectiveAnswer = computed(() => answer.value ?? props.run.output)
 const activityLabel = computed(() =>
   props.run.status === 'RUNNING'
-    ? questionActivity.value || pluginActivity.value || commandActivity.value || labels[props.run.status]
+    ? desktopActivity.value || questionActivity.value || pluginActivity.value || commandActivity.value || labels[props.run.status]
     : labels[props.run.status],
 )
 // 上下文字符数随每个新步骤变化，SSE 静默失效时快照轮询仍能触发时间线刷新。
@@ -103,13 +108,14 @@ onUnmounted(() => clearTimeout(copyTimer))
       <div class="assistant-heading"><UiIcon v-if="run.provider === 'external-acp'" name="puzzle" :size="22" /><img v-else class="brand-icon" src="/harness-icon.svg" width="22" height="22" alt="" /><strong>{{ run.provider === 'external-acp' ? run.model : 'Harness' }}</strong><span v-if="active" class="working-label"><span class="activity-dot"></span>{{ activityLabel }}</span></div>
       <RunTimeline :run="run" :revision="timelineRevision" :subagents="subagents" @answer="answer = $event" @loaded="emit('timelineLoaded')" />
       <MemoryUsage v-if="run.provider !== 'external-acp'" :run-id="run.id" :revision="`${run.status}:${run.context ? 'prepared' : 'pending'}`" />
-      <p v-if="active ? !run.output && (questionActivity || pluginActivity || commandActivity) : !effectiveAnswer" class="output-placeholder">{{ active ? `${activityLabel}，请查看下方操作卡片。` : '本次没有生成回答。' }}</p>
+      <p v-if="active ? !run.output && (desktopActivity || questionActivity || pluginActivity || commandActivity) : !effectiveAnswer" class="output-placeholder">{{ active ? `${activityLabel}，请查看下方操作卡片。` : '本次没有生成回答。' }}</p>
       <p v-if="run.detail" class="run-notice" :class="{ 'has-error': ['FAILED', 'TIMED_OUT', 'INTERRUPTED'].includes(run.status) }">{{ run.detail }}</p>
       <ExternalAgentRequests v-if="run.provider === 'external-acp'" :run-id="run.id" :revision="`${run.status}:${questionRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="questionActivity = $event" />
       <template v-else>
         <ArtifactCards v-if="run.workspace" :run-id="run.id" :workspace="run.workspace" :revision="`${run.status}:${changeRevision}:${connected}`" />
         <FileChanges v-if="run.workspace" :run-id="run.id" :revision="`${run.status}:${changeRevision}:${connected}`" :can-apply="run.status === 'COMPLETED' && !sessionLocked && sessionWorkspace === run.workspace" :can-revert="!active && !sessionLocked && sessionWorkspace === run.workspace" />
         <Questions :run-id="run.id" :revision="`${run.status}:${questionRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="questionActivity = $event" />
+        <DesktopApprovals :run-id="run.id" :subagent-run-ids="subagentRunIds" :revision="`${run.status}:${desktopApprovalRevision}:${toolRevision}:${connected}`" :active="desktopActive" @activity="desktopActivity = $event" />
         <Commands v-if="run.workspace" :run-id="run.id" :revision="`${run.status}:${commandRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="commandActivity = $event" />
         <PluginRunDetails :run-id="run.id" :revision="`${run.status}:${commandRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="pluginActivity = $event" />
       </template>

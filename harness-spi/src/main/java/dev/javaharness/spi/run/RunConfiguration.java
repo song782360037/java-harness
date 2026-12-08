@@ -18,7 +18,31 @@ public record RunConfiguration(
         int maxToolsPerRequest,
         TokenCounter tokenCounter,
         ResourceFactory resources,
-        ModelSelection selection) {
+        ModelSelection selection,
+        int keepRecentToolImageSteps) {
+    public static final int DEFAULT_KEEP_RECENT_TOOL_IMAGE_STEPS = 2;
+
+    public RunConfiguration(
+            ModelInfo modelInfo,
+            Duration timeout,
+            int contextWindowTokens,
+            int maxOutputTokens,
+            int maxToolsPerRequest,
+            TokenCounter tokenCounter,
+            ResourceFactory resources,
+            ModelSelection selection) {
+        this(
+                modelInfo,
+                timeout,
+                contextWindowTokens,
+                maxOutputTokens,
+                maxToolsPerRequest,
+                tokenCounter,
+                resources,
+                selection,
+                DEFAULT_KEEP_RECENT_TOOL_IMAGE_STEPS);
+    }
+
     public RunConfiguration(
             ModelInfo modelInfo,
             Duration timeout,
@@ -35,7 +59,8 @@ public record RunConfiguration(
                 maxToolsPerRequest,
                 tokenCounter,
                 resources,
-                new ModelSelection("default", ""));
+                new ModelSelection("default", ""),
+                DEFAULT_KEEP_RECENT_TOOL_IMAGE_STEPS);
     }
 
     /** Legacy constructor: accept a character budget and derive a conservative token window. */
@@ -53,7 +78,8 @@ public record RunConfiguration(
                 maxToolsPerRequest,
                 TokenCounter.approximate(),
                 resources,
-                new ModelSelection("default", ""));
+                new ModelSelection("default", ""),
+                DEFAULT_KEEP_RECENT_TOOL_IMAGE_STEPS);
     }
 
     @FunctionalInterface
@@ -81,9 +107,24 @@ public record RunConfiguration(
                 || maxOutputTokens < 64
                 || maxOutputTokens >= contextWindowTokens
                 || maxToolsPerRequest < 1
-                || maxToolsPerRequest > ToolCall.MAX_BATCH_SIZE) {
+                || maxToolsPerRequest > ToolCall.MAX_BATCH_SIZE
+                || keepRecentToolImageSteps < 0
+                || keepRecentToolImageSteps > 32) {
             throw new IllegalArgumentException("Invalid run settings");
         }
+    }
+
+    public RunConfiguration withKeepRecentToolImageSteps(int steps) {
+        return new RunConfiguration(
+                modelInfo,
+                timeout,
+                contextWindowTokens,
+                maxOutputTokens,
+                maxToolsPerRequest,
+                tokenCounter,
+                resources,
+                selection,
+                steps);
     }
 
     public static int outputFor(int contextWindowTokens) {

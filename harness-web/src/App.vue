@@ -4,6 +4,16 @@ import StartupSplash from './StartupSplash.vue'
 import TaskCenter from './TaskCenter.vue'
 import TaskCenterButton from './TaskCenterButton.vue'
 import { connectTaskActivity, taskActivity } from './taskActivity'
+import {
+  activeDesktopControl,
+  connectDesktopControlStatus,
+  desktopControlShortcut,
+  desktopControlStatus,
+  formatDesktopControlError,
+  formatShortcutDisplay,
+  refreshDesktopControlStatus,
+  triggerDesktopEmergencyStop,
+} from './desktopControl'
 import { finishStartupSplash, previewStartupAnimation, startupSplash } from './startupAnimation'
 import type { TaskActivity } from './taskActivityModel'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -193,7 +203,27 @@ const activeBotCount = computed(() => taskActivity.value.active.filter(task => t
 const taskNavigationBlocked = computed(() => submitting.value || loading.value || settingsBusy.value || workspaceChanging.value)
 const queuedTask = ref<TaskActivity>()
 let disconnectTaskActivity = () => {}
-const settingsSection = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents'>('general')
+let disconnectDesktopControl = () => {}
+const desktopStopping = ref(false)
+const desktopShortcutLabel = computed(() =>
+  desktopControlShortcut.value?.registered && desktopControlShortcut.value.accelerator
+    ? formatShortcutDisplay(desktopControlShortcut.value.accelerator, desktopControlStatus.value?.health.os)
+    : '',
+)
+async function handleDesktopEmergencyStop() {
+  if (desktopStopping.value) return
+  desktopStopping.value = true
+  try {
+    await triggerDesktopEmergencyStop()
+    await refreshDesktopControlStatus().catch(() => {})
+    if (selectedId.value) scheduleRefresh(selectedId.value, revision, 100)
+  } catch (cause) {
+    error.value = formatDesktopControlError(cause, '紧急停止失败，请立即手动中断任务。').message
+  } finally {
+    desktopStopping.value = false
+  }
+}
+const settingsSection = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents' | 'desktop'>('general')
 const fontSize = computed(() => ({ small: 13, standard: 14, large: 16 })[preferences.value.chatFontSize])
 // 根字号控制全局文字，辅助文字仍保留最小可读尺寸。
 watch(fontSize, value => {
@@ -238,7 +268,7 @@ async function sessionDeleted(session: { id: string }) {
   refreshing = false; dirty = false; connected.value = false
   selectedId.value = ''; snapshot.value = null; pending.value = null
   prompt.value = readDraft('')
-  toolRevisions.value = {}; stepRevisions.value = {}; changeRevisions.value = {}; commandRevisions.value = {}; questionRevisions.value = {}
+  toolRevisions.value = {}; stepRevisions.value = {}; changeRevisions.value = {}; commandRevisions.value = {}; questionRevisions.value = {}; desktopApprovalRevisions.value = {}
   error.value = ''
   storageSet('harness.session', null)
 }
@@ -431,7 +461,7 @@ async function workspacePicked(session: Session) {
     document.getElementById('composer-workspace')?.focus()
   }
 }
-function openSettings(section: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents' = 'general', creating = false) {
+function openSettings(section: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents' | 'desktop' = 'general', creating = false) {
   if (workspaceChanging.value) return
   settingsSection.value = section
   creatingWorkspace.value = creating
@@ -456,6 +486,7 @@ const stepRevisions = ref<Record<string, number>>({})
 const changeRevisions = ref<Record<string, number>>({})
 const commandRevisions = ref<Record<string, number>>({})
 const questionRevisions = ref<Record<string, number>>({})
+const desktopApprovalRevisions = ref<Record<string, number>>({})
 // 时间线异步加载会改变高度，跟随最新时重新贴底。
 function timelineLoaded() {
   if (!preferences.value.autoScroll || awayFromLatest.value) return
@@ -702,6 +733,11 @@ function follow(id: string, version: number) {
     if (event.type === 'FILE_CHANGE' && event.runId) changeRevisions.value[event.runId] = event.seq
     if (['COMMAND', 'PLUGIN'].includes(event.type) && event.runId) commandRevisions.value[event.runId] = event.seq
     if (event.type === 'QUESTION' && event.runId) questionRevisions.value[event.runId] = event.seq
+    if ((event.type.startsWith('DESKTOP') || ['TOOL', 'COMMAND', 'PLUGIN', 'STATE'].includes(event.type)) && event.runId) {
+      desktopApprovalRevisions.value[event.runId] = event.seq
+      if (parentRunId) desktopApprovalRevisions.value[parentRunId] = event.seq
+      if (event.type.startsWith('DESKTOP')) void refreshDesktopControlStatus().catch(() => {})
+    }
     if (event.type === 'WORKSPACE') {
       void loadWorkspaces().catch(() => {})
       void loadWorktrees()
@@ -751,6 +787,7 @@ async function selectSession(id: string, keepSnapshot = false) {
   changeRevisions.value = {}
   commandRevisions.value = {}
   questionRevisions.value = {}
+  desktopApprovalRevisions.value = {}
   error.value = ''
   loading.value = true
   prompt.value = readDraft(id)
@@ -1060,7 +1097,12 @@ async function cancel() {
   finally { cancelling.value = false }
 }
 onMounted(() => {
-  void initialize().finally(() => { disconnectTaskActivity = connectTaskActivity(task => { void openTask(task) }) })
+  void initialize().finally(() => {
+    disconnectTaskActivity = connectTaskActivity(task => { void openTask(task) })
+    disconnectDesktopControl = connectDesktopControlStatus(() => {
+      if (selectedId.value) scheduleRefresh(selectedId.value, revision, 100)
+    })
+  })
   mobileLayout.addEventListener('change', onLayoutChange)
   window.addEventListener('focus', reloadSessions)
   window.addEventListener('keydown', onGlobalKeydown)
@@ -1069,6 +1111,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   disconnectTaskActivity()
+  disconnectDesktopControl()
   revision++
   source?.close()
   clearTimeout(reconnectTimer); clearTimeout(watchdogTimer); clearTimeout(refreshTimer); clearTimeout(splashRevealTimer); clearTimeout(exportConfirmTimer)
@@ -1133,6 +1176,26 @@ onUnmounted(() => {
           <TaskCenterButton />
         </div>
       </header>
+      <Transition name="ui-fade">
+        <div v-if="activeDesktopControl?.active" class="desktop-active-banner" role="status" aria-live="polite">
+          <div class="desktop-active-banner-info">
+            <span class="desktop-live-dot" aria-hidden="true"></span>
+            <UiIcon name="monitor" :size="15" />
+            <strong>AI 正在控制本机桌面</strong>
+            <span class="desktop-active-target" :title="activeDesktopControl.targetApp || '本机桌面'">{{ activeDesktopControl.targetApp || '本机桌面' }}</span>
+            <span v-if="activeDesktopControl.targetWindowTitle" class="desktop-active-window" :title="activeDesktopControl.targetWindowTitle">· {{ activeDesktopControl.targetWindowTitle }}</span>
+            <span v-if="activeDesktopControl.action" class="desktop-active-action">{{ activeDesktopControl.action }}</span>
+          </div>
+          <div class="desktop-active-banner-actions">
+            <kbd v-if="desktopShortcutLabel" class="desktop-shortcut-kbd" title="全局急停快捷键">{{ desktopShortcutLabel }}</kbd>
+            <button type="button" class="desktop-banner-link" @click="openSettings('desktop')">设置</button>
+            <button type="button" class="desktop-estop-btn" :disabled="desktopStopping" @click="handleDesktopEmergencyStop">
+              <UiIcon name="stop" :size="13" />
+              <span>{{ desktopStopping ? '急停中…' : '急停' }}</span>
+            </button>
+          </div>
+        </div>
+      </Transition>
       <div v-if="error" class="error-banner" role="alert"><span>{{ error }}</span><button @click="selectedId ? selectSession(selectedId) : initialize()">重新连接</button></div>
       <div class="workbench-body"><div class="chat-panel">
       <div ref="timeline" class="timeline" aria-label="对话记录" :aria-busy="loading" @scroll.passive="trackTimeline">
@@ -1171,6 +1234,7 @@ onUnmounted(() => {
           :change-revision="changeRevisions[run.id] ?? 0"
           :command-revision="commandRevisions[run.id] ?? 0"
           :question-revision="questionRevisions[run.id] ?? 0"
+          :desktop-approval-revision="desktopApprovalRevisions[run.id] ?? 0"
           @fresh-end="freshRunId = ''"
           @timeline-loaded="timelineLoaded"
           @fork="forkAtRun"

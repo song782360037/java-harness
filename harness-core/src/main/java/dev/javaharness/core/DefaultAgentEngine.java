@@ -351,6 +351,9 @@ public final class DefaultAgentEngine implements AgentEngine {
                         messages.size() - 1,
                         new ModelMessage(
                                 "user", prefix + input.context() + run.prompt(), List.of(), null, input.images()));
+            int keepRecentToolImageSteps = extension.keepRecentToolImageSteps() >= 0
+                    ? extension.keepRecentToolImageSteps()
+                    : configuration.keepRecentToolImageSteps();
             outcome = loopRunner.run(new AgentLoopRunner.Loop(
                     run,
                     run.id(),
@@ -367,7 +370,8 @@ public final class DefaultAgentEngine implements AgentEngine {
                     memory,
                     input.context(),
                     timeoutNanos,
-                    deadlineNanos));
+                    deadlineNanos,
+                    keepRecentToolImageSteps));
         } catch (InterruptedException error) {
             failure = "执行被中断";
         } catch (ModelException error) {

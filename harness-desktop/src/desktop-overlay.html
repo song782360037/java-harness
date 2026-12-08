@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN" data-phase="hidden">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+  <title>Java Harness 桌面控制状态</title>
+  <style>
+    :root {
+      --pill-bg: rgba(20, 25, 23, 0.94);
+      --pill-border: rgba(141, 217, 182, 0.36);
+      --pill-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28);
+      --ink: #f5f4ee;
+      --muted: rgba(232, 238, 233, 0.72);
+      --accent: #8dd9b6;
+      --accent-glow: rgba(141, 217, 182, 0.28);
+      --warn: #f5b864;
+      --warn-glow: rgba(245, 184, 100, 0.28);
+      --danger: #dc4a4a;
+      --danger-hover: #ea5757;
+      --danger-active: #c43c3c;
+      --danger-border: rgba(242, 121, 121, 0.48);
+      --kbd-bg: rgba(255, 255, 255, 0.08);
+      --kbd-border: rgba(255, 255, 255, 0.16);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+      font: 500 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      color: var(--ink);
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 10px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      max-width: 100%;
+      min-height: 44px;
+      padding: 6px 8px 6px 14px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      border: 1px solid var(--pill-border);
+      box-shadow: var(--pill-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      transition: border-color 160ms ease, opacity 160ms ease;
+    }
+
+    html[data-phase="stopping"] .pill {
+      border-color: rgba(245, 184, 100, 0.45);
+    }
+
+    html[data-phase="stopped"] .pill {
+      border-color: rgba(141, 217, 182, 0.52);
+      padding-right: 16px;
+    }
+
+    html[data-phase="error"] .pill {
+      border-color: var(--danger-border);
+    }
+
+    .indicator {
+      position: relative;
+      flex: 0 0 10px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-glow);
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+
+    html[data-phase="stopping"] .indicator {
+      background: var(--warn);
+      box-shadow: 0 0 0 3px var(--warn-glow);
+      animation: pulse-warn 0.9s ease-in-out infinite;
+    }
+
+    html[data-phase="stopped"] .indicator {
+      background: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-glow);
+      animation: none;
+    }
+
+    html[data-phase="error"] .indicator {
+      background: var(--danger);
+      box-shadow: 0 0 0 3px rgba(220, 74, 74, 0.3);
+      animation: none;
+    }
+
+    .status-text {
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--ink);
+    }
+
+    .shortcut {
+      flex: 0 0 auto;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--kbd-bg);
+      border: 1px solid var(--kbd-border);
+      font-family: ui-monospace, "Cascadia Code", Consolas, "SF Mono", monospace;
+      font-size: 11px;
+      line-height: 1.4;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .shortcut[hidden] {
+      display: none;
+    }
+
+    .stop-btn {
+      flex: 0 0 auto;
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      padding: 6px 13px;
+      background: var(--danger);
+      color: #ffffff;
+      font: 600 12px/1.2 inherit;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, transform 100ms ease, opacity 140ms ease;
+    }
+
+    .stop-btn:hover:not(:disabled) {
+      background: var(--danger-hover);
+    }
+
+    .stop-btn:active:not(:disabled) {
+      background: var(--danger-active);
+      transform: scale(0.97);
+    }
+
+    .stop-btn:focus-visible {
+      outline: 2px solid #ffffff;
+      outline-offset: 2px;
+    }
+
+    .stop-btn:disabled {
+      opacity: 0.65;
+      cursor: default;
+    }
+
+    .stop-btn[hidden] {
+      display: none;
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        box-shadow: 0 0 0 3px var(--accent-glow);
+      }
+      50% {
+        box-shadow: 0 0 0 7px rgba(141, 217, 182, 0);
+      }
+    }
+
+    @keyframes pulse-warn {
+      0%, 100% {
+        box-shadow: 0 0 0 3px var(--warn-glow);
+      }
+      50% {
+        box-shadow: 0 0 0 7px rgba(245, 184, 100, 0);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .indicator,
+      .pill,
+      .stop-btn {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="pill" role="status" aria-live="polite">
+    <span class="indicator" aria-hidden="true"></span>
+    <span id="status-text" class="status-text">AI 正在操控 本机桌面</span>
+    <kbd id="shortcut-badge" class="shortcut" hidden></kbd>
+    <button id="stop-btn" class="stop-btn" type="button">急停接管</button>
+  </div>
+  <script src="./desktop-overlay.js"></script>
+</body>
+</html>

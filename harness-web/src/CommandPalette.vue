@@ -34,7 +34,7 @@ const emit = defineEmits<{
   openMemories: []
   openBots: []
   openFlows: []
-  openSettings: [section?: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'updates' | 'plugins' | 'agents']
+  openSettings: [section?: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'updates' | 'plugins' | 'agents' | 'desktop']
   toggleSidebar: []
   toggleExplorer: []
   exportMarkdown: []
@@ -78,6 +78,7 @@ const baseItems = computed<CommandPaletteItem[]>(() => {
     { id: 'page:automations', group: 'page', title: '打开自动化', subtitle: '管理定时任务与自动触发规则', keywords: 'automations cron schedule 自动化 定时', icon: 'clock' },
     { id: 'page:settings:appearance', group: 'page', title: '外观、主题与启动动画设置', subtitle: `当前主题：${currentThemeLabel.value} · 切换明暗主题与客户端启动动画`, keywords: 'appearance theme color palette splash startup animation 外观 主题 配色 皮肤 换肤 启动动画 开场 动画', icon: 'palette' },
     { id: 'page:settings:models', group: 'page', title: '模型与供应商设置', subtitle: '配置模型名称、API Key 与思考深度', keywords: 'models provider api key 模型 设置 配置', icon: 'reasoning' },
+    { id: 'page:settings:desktop', group: 'page', title: '桌面控制设置', subtitle: '驱动、权限自检与急停策略', keywords: 'desktop computer use cua control 桌面 控制 驱动 键鼠 急停 黑名单', icon: 'monitor' },
     { id: 'page:settings:general', group: 'page', title: '打开设置与偏好', subtitle: '外观、快捷键、工作区、审批与扩展管理', keywords: 'settings preferences 设置 偏好 扩展 插件', icon: 'settings' },
   ]
   if (query.value.trim()) {
@@ -198,6 +199,7 @@ function runItem(item: CommandPaletteItem) {
   if (item.id === 'page:automations') { emit('openAutomations'); return }
   if (item.id === 'page:settings:appearance') { emit('openSettings', 'appearance'); return }
   if (item.id === 'page:settings:models') { emit('openSettings', 'models'); return }
+  if (item.id === 'page:settings:desktop') { emit('openSettings', 'desktop'); return }
   if (item.id === 'page:settings:general') { emit('openSettings', 'general'); return }
   if (item.id.startsWith('workspace:')) { if (!props.navigationDisabled) emit('createWorkspaceSession', item.id.slice('workspace:'.length)); return }
   if (item.id.startsWith('session:')) { if (!props.navigationDisabled) emit('selectSession', item.id.slice('session:'.length)) }

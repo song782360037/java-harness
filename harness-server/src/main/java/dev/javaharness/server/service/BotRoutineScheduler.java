@@ -54,6 +54,7 @@ public final class BotRoutineScheduler implements AutoCloseable {
     private final Clock clock;
     private final ZoneId defaultZone;
     private DesktopUpdateGate updateGate;
+    private UnattendedSubmissions unattended;
     private ScheduledExecutorService scheduler;
     private volatile boolean closed;
 
@@ -74,6 +75,10 @@ public final class BotRoutineScheduler implements AutoCloseable {
 
     public void useUpdateGate(DesktopUpdateGate gate) {
         this.updateGate = gate;
+    }
+
+    public void useUnattended(UnattendedSubmissions unattended) {
+        this.unattended = unattended;
     }
 
     public synchronized void start(Duration interval) {
@@ -246,7 +251,11 @@ public final class BotRoutineScheduler implements AutoCloseable {
             });
             return;
         }
-        trigger(routine);
+        if (unattended != null) {
+            unattended.runAsUnattended(() -> trigger(routine));
+        } else {
+            trigger(routine);
+        }
     }
 
     private Task trigger(Routine routine) {

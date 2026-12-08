@@ -27,4 +27,14 @@ contextBridge.exposeInMainWorld('harnessDesktop', {
     ipcRenderer.on('updates:changed', handler)
     return () => ipcRenderer.removeListener('updates:changed', handler)
   },
+  desktopControl: {
+    getEmergencyShortcut: () => ipcRenderer.invoke('desktopControl:getShortcut'),
+    triggerEmergencyStop: () => ipcRenderer.invoke('desktopControl:emergencyStop'),
+    openSystemPermission: kind => ipcRenderer.invoke('desktopControl:openPermission', kind),
+    onEmergencyStopped: listener => {
+      const handler = (_event, result) => listener(result)
+      ipcRenderer.on('desktopControl:emergencyStopped', handler)
+      return () => ipcRenderer.removeListener('desktopControl:emergencyStopped', handler)
+    },
+  },
 })

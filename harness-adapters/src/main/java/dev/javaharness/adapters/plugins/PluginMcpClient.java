@@ -3,8 +3,10 @@ package dev.javaharness.adapters.plugins;
 import static dev.javaharness.adapters.plugins.PluginJson.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.javaharness.adapters.media.ImageNormalizer;
 import dev.javaharness.spi.HarnessException;
 import dev.javaharness.spi.ModelException;
+import dev.javaharness.spi.model.ModelImage;
 import dev.javaharness.spi.model.ModelProvider;
 import dev.javaharness.spi.workspace.WorkspaceTools;
 import io.modelcontextprotocol.client.McpAsyncClient;
@@ -13,6 +15,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -26,6 +29,7 @@ import reactor.core.publisher.Mono;
 
 /** Run-owned SDK client; captures a tool directory and refuses directory drift before calls. */
 public final class PluginMcpClient implements AutoCloseable {
+    private static final int MAX_IMAGES_PER_CALL = 4;
     private final PluginMcpTransport transport;
     private final McpAsyncClient client;
     private Map<String, McpSchema.Tool> tools;
@@ -114,20 +118,55 @@ public final class PluginMcpClient implements AutoCloseable {
                 cancellation,
                 dispatch);
         var output = new StringBuilder();
+        var images = new ArrayList<ModelImage>();
         boolean unsupported = false;
+        int imageIndex = 0;
         if (result.content() != null)
             for (var content : result.content()) {
-                if (content instanceof McpSchema.TextContent text)
+                if (content instanceof McpSchema.TextContent text) {
                     output.append(text.text()).append('\n');
-                else {
+                } else if (content instanceof McpSchema.ImageContent image) {
+                    imageIndex++;
+                    if (images.size() >= MAX_IMAGES_PER_CALL) {
+                        output.append("[已省略多余图片，单次工具调用最多保留 ")
+                                .append(MAX_IMAGES_PER_CALL)
+                                .append(" 张图片]\n");
+                        continue;
+                    }
+                    try {
+                        var normalized = ImageNormalizer.normalizeBase64(
+                                tool + "-" + imageIndex + ImageNormalizer.extensionFor(image.mimeType()),
+                                image.mimeType(),
+                                image.data());
+                        images.add(normalized.image());
+                        output.append("[图片 #")
+                                .append(imageIndex)
+                                .append("：")
+                                .append(normalized.image().mediaType());
+                        if (normalized.scaledWidth() > 0 && normalized.scaledHeight() > 0) {
+                            output.append(' ')
+                                    .append(normalized.scaledWidth())
+                                    .append('x')
+                                    .append(normalized.scaledHeight());
+                        }
+                        output.append("]\n");
+                    } catch (IllegalArgumentException error) {
+                        output.append("[工具返回的图片无法处理：")
+                                .append(error.getMessage())
+                                .append("]\n");
+                        unsupported = true;
+                    }
+                } else {
                     output.append("[此版本不支持该非文本内容]\n");
                     unsupported = true;
                 }
             }
         if (result.structuredContent() != null) output.append(write(result.structuredContent()));
         if (output.length() > 32000)
-            return new WorkspaceTools.Result(false, output.substring(0, 32000) + "\n[输出超过限制，已截断；外部操作可能已完成，不会重试]");
-        return new WorkspaceTools.Result(!Boolean.TRUE.equals(result.isError()) && !unsupported, output.toString());
+            return new WorkspaceTools.Result(
+                    false, output.substring(0, 32000) + "\n[输出超过限制，已截断；外部操作可能已完成，不会重试]", images);
+        return new WorkspaceTools.Result(
+                !Boolean.TRUE.equals(result.isError()) && !unsupported, output.toString(), images);
     }
 
     private <T> T waitFor(Mono<T> operation, ModelProvider.Cancellation cancellation) throws Exception {

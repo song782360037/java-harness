@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, isActive, type Run, type RunStep, type SubagentRun, type ToolExecution } from './api'
+import { parseDesktopImageMarkers, toolImageUrl } from './desktopControl'
 import { buildTimeline, condenseTimeline, elapsedSeconds, exploreSummary, formatDuration, isBusy, latestTodos, toolLabel } from './executionTimeline'
 import MarkdownContent from './MarkdownContent.vue'
 import UiIcon from './UiIcon.vue'
@@ -41,6 +42,65 @@ const childOf = (tool: ToolExecution) => props.subagents?.find(value => value.pa
 const childRevision = (child: SubagentRun) => `${props.revision}:${child.run.status}:${child.run.output.length}`
 const stopping = ref<Record<string, boolean>>({})
 const stopErrors = ref<Record<string, string>>({})
+const brokenImages = ref<Record<string, boolean>>({})
+const imageRetries = ref<Record<string, number>>({})
+const lightbox = ref<{ imageId: string; url: string; title: string; zoomed: boolean; broken: boolean } | null>(null)
+const lightboxDialog = ref<HTMLDialogElement>()
+let lightboxTrigger: HTMLElement | null = null
+
+function parsedToolOutput(tool: ToolExecution) {
+  return parseDesktopImageMarkers(tool.output)
+}
+
+function shotKey(callId: string, imageId: string) {
+  return `${callId}:${imageId}`
+}
+
+function shotSrc(callId: string, imageId: string) {
+  const base = toolImageUrl(props.run.id, imageId)
+  const retry = imageRetries.value[shotKey(callId, imageId)] ?? 0
+  return retry > 0 ? `${base}?retry=${retry}` : base
+}
+
+function markImageBroken(callId: string, imageId: string, broken: boolean) {
+  const key = shotKey(callId, imageId)
+  if (!!brokenImages.value[key] === broken) return
+  brokenImages.value = { ...brokenImages.value, [key]: broken }
+}
+
+function retryImage(callId: string, imageId: string) {
+  const key = shotKey(callId, imageId)
+  brokenImages.value = { ...brokenImages.value, [key]: false }
+  imageRetries.value = { ...imageRetries.value, [key]: (imageRetries.value[key] ?? 0) + 1 }
+}
+
+async function openLightbox(tool: ToolExecution, imageId: string, index: number) {
+  const label = toolLabel(tool)
+  const title = `${label.verb}${label.target ? ` · ${label.target}` : ''} · 截图 #${index + 1}`
+  lightboxTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  lightbox.value = {
+    imageId,
+    url: shotSrc(tool.callId, imageId),
+    title,
+    zoomed: false,
+    broken: false,
+  }
+  await nextTick()
+  if (!lightboxDialog.value?.open) lightboxDialog.value?.showModal()
+}
+
+function closeLightbox() {
+  lightboxDialog.value?.close()
+  lightbox.value = null
+  void nextTick(() => {
+    if (lightboxTrigger?.isConnected) lightboxTrigger.focus({ preventScroll: true })
+  })
+}
+
+function onLightboxBackdropClick(event: MouseEvent) {
+  if (event.target === lightboxDialog.value) closeLightbox()
+}
+
 async function stopChild(child: SubagentRun) {
   stopping.value[child.run.id] = true; stopErrors.value[child.run.id] = ''
   try { await api<Run>(`/runs/${child.run.id}/cancel`, {}) } catch (cause) {
@@ -122,8 +182,24 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
           <summary><span v-if="item.tools.some(isBusy)" class="loading-indicator"></span><UiIcon v-else name="search" :size="13" /><span>{{ exploreSummary(item.tools) }}</span><UiIcon class="detail-chevron" name="chevron" :size="12" /></summary>
           <div class="process-group-items">
             <details v-for="tool in item.tools" :key="tool.callId" class="process-tool">
-              <summary><UiIcon :name="toolLabel(tool).icon" :size="13" /><span>{{ toolLabel(tool).verb }}</span><code v-if="toolLabel(tool).target" :title="toolLabel(tool).target">{{ toolLabel(tool).target }}</code><span v-if="statusLabels[tool.status]" class="tool-status" :class="tool.status.toLowerCase()">{{ statusLabels[tool.status] }}</span><UiIcon class="detail-chevron" name="chevron" :size="12" /></summary>
-              <pre>{{ tool.output || '等待工具结果…' }}</pre>
+              <summary><UiIcon :name="toolLabel(tool).icon" :size="13" /><span>{{ toolLabel(tool).verb }}</span><code v-if="toolLabel(tool).target" :title="toolLabel(tool).target">{{ toolLabel(tool).target }}</code><span v-if="parsedToolOutput(tool).imageIds.length" class="tool-image-badge" title="包含桌面截图"><UiIcon name="image" :size="11" />{{ parsedToolOutput(tool).imageIds.length }}</span><span v-if="statusLabels[tool.status]" class="tool-status" :class="tool.status.toLowerCase()">{{ statusLabels[tool.status] }}</span><UiIcon class="detail-chevron" name="chevron" :size="12" /></summary>
+              <details v-if="parsedToolOutput(tool).imageIds.length" class="desktop-shot-fold" open>
+                <summary><UiIcon name="image" :size="12" /><span>截图预览（{{ parsedToolOutput(tool).imageIds.length }} 张）</span><UiIcon class="detail-chevron" name="chevron" :size="11" /></summary>
+                <div class="desktop-shot-grid">
+                  <template v-for="(imageId, imgIdx) in parsedToolOutput(tool).imageIds" :key="imageId">
+                    <div v-if="brokenImages[shotKey(tool.callId, imageId)]" class="desktop-shot-expired" role="status">
+                      <UiIcon name="image" :size="18" />
+                      <span>截图已过期或不可用</span>
+                      <button type="button" @click="retryImage(tool.callId, imageId)">重试加载</button>
+                    </div>
+                    <button v-else type="button" class="desktop-shot-thumb" :aria-label="`放大查看截图 ${imgIdx + 1}`" @click="openLightbox(tool, imageId, imgIdx)">
+                      <img :src="shotSrc(tool.callId, imageId)" :alt="`桌面截图 ${imgIdx + 1}`" loading="lazy" @load="markImageBroken(tool.callId, imageId, false)" @error="markImageBroken(tool.callId, imageId, true)" />
+                      <span class="desktop-shot-thumb-caption"><span>截图 #{{ imgIdx + 1 }}</span><UiIcon name="zoom-in" :size="12" /></span>
+                    </button>
+                  </template>
+                </div>
+              </details>
+              <pre v-if="parsedToolOutput(tool).cleanedText || !parsedToolOutput(tool).imageIds.length">{{ parsedToolOutput(tool).cleanedText || '等待工具结果…' }}</pre>
             </details>
           </div>
         </details>
@@ -146,18 +222,83 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
           <summary>
             <span v-if="isBusy(item.tool)" class="loading-indicator"></span><UiIcon v-else :name="toolLabel(item.tool).icon" :size="13" />
             <span>{{ toolLabel(item.tool).verb }}</span><code v-if="toolLabel(item.tool).target" :title="toolLabel(item.tool).target">{{ toolLabel(item.tool).target }}</code>
+            <span v-if="parsedToolOutput(item.tool).imageIds.length" class="tool-image-badge" title="包含桌面截图"><UiIcon name="image" :size="11" />{{ parsedToolOutput(item.tool).imageIds.length }}</span>
             <span v-if="statusLabels[item.tool.status]" class="tool-status" :class="item.tool.status.toLowerCase()">{{ statusLabels[item.tool.status] }}</span>
             <small v-if="duration(item.tool) > 1">{{ formatDuration(duration(item.tool)) }}</small>
             <UiIcon class="detail-chevron" name="chevron" :size="12" />
           </summary>
           <template v-if="toolLabel(item.tool).raw"><strong>参数</strong><pre>{{ formatRawArguments(item.tool) }}</pre><strong>结果</strong></template>
-          <pre>{{ item.tool.output || (isBusy(item.tool) ? '等待工具结果…' : '无输出') }}</pre>
+          <details v-if="parsedToolOutput(item.tool).imageIds.length" class="desktop-shot-fold" open>
+            <summary><UiIcon name="image" :size="12" /><span>截图预览（{{ parsedToolOutput(item.tool).imageIds.length }} 张）</span><UiIcon class="detail-chevron" name="chevron" :size="11" /></summary>
+            <div class="desktop-shot-grid">
+              <template v-for="(imageId, imgIdx) in parsedToolOutput(item.tool).imageIds" :key="imageId">
+                <div v-if="brokenImages[shotKey(item.tool.callId, imageId)]" class="desktop-shot-expired" role="status">
+                  <UiIcon name="image" :size="18" />
+                  <span>截图已过期或不可用</span>
+                  <button type="button" @click="retryImage(item.tool.callId, imageId)">重试加载</button>
+                </div>
+                <button v-else type="button" class="desktop-shot-thumb" :aria-label="`放大查看截图 ${imgIdx + 1}`" @click="openLightbox(item.tool, imageId, imgIdx)">
+                  <img :src="shotSrc(item.tool.callId, imageId)" :alt="`桌面截图 ${imgIdx + 1}`" loading="lazy" @load="markImageBroken(item.tool.callId, imageId, false)" @error="markImageBroken(item.tool.callId, imageId, true)" />
+                  <span class="desktop-shot-thumb-caption"><span>截图 #{{ imgIdx + 1 }}</span><UiIcon name="zoom-in" :size="12" /></span>
+                </button>
+              </template>
+            </div>
+          </details>
+          <pre v-if="parsedToolOutput(item.tool).cleanedText || !parsedToolOutput(item.tool).imageIds.length">{{ parsedToolOutput(item.tool).cleanedText || (isBusy(item.tool) ? '等待工具结果…' : '无输出') }}</pre>
         </details>
       </template>
       <button v-if="condensed.hidden" type="button" class="process-more" @click="showBrief = !showBrief">{{ showBrief ? '收起简短思考' : `显示 ${condensed.hidden} 段简短思考` }}</button>
     </div>
   </section>
   <MarkdownContent v-if="timeline.answer" :content="timeline.answer" :streaming="active" />
+  <Teleport to="body">
+    <dialog
+      v-if="lightbox"
+      ref="lightboxDialog"
+      class="desktop-lightbox-dialog"
+      :aria-label="lightbox.title"
+      @cancel.prevent="closeLightbox"
+      @keydown.esc.stop
+      @click="onLightboxBackdropClick"
+    >
+      <header class="desktop-lightbox-head">
+        <div class="desktop-lightbox-title">
+          <UiIcon name="image" :size="15" />
+          <strong>{{ lightbox.title }}</strong>
+          <code>{{ lightbox.imageId }}</code>
+        </div>
+        <div class="desktop-lightbox-controls">
+          <button
+            v-if="!lightbox.broken"
+            type="button"
+            @click="lightbox.zoomed = !lightbox.zoomed"
+          >
+            <UiIcon name="zoom-in" :size="13" />
+            <span>{{ lightbox.zoomed ? '适应窗口' : '原始尺寸' }}</span>
+          </button>
+          <a :href="lightbox.url" target="_blank" rel="noopener noreferrer">
+            <UiIcon name="external" :size="13" />
+            <span>新标签打开</span>
+          </a>
+          <button type="button" class="icon-button" aria-label="关闭截图预览" @click="closeLightbox">
+            <UiIcon name="close" :size="18" />
+          </button>
+        </div>
+      </header>
+      <div class="desktop-lightbox-stage" :class="{ 'is-zoomed': lightbox.zoomed }">
+        <div v-if="lightbox.broken" class="desktop-lightbox-error" role="status">
+          <UiIcon name="warning" :size="24" />
+          <span>截图已过期或无法加载（{{ lightbox.imageId }}）</span>
+        </div>
+        <img
+          v-else
+          :src="lightbox.url"
+          :alt="lightbox.title"
+          @error="lightbox.broken = true"
+        />
+      </div>
+    </dialog>
+  </Teleport>
 </template>
 
 <style scoped>

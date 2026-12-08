@@ -1168,4 +1168,73 @@ class OpenAiChatCompletionTest {
             assertThat(store.tools(run.id())).isEmpty();
         }
     }
+
+    @Test
+    void toolImagesAreBridgedIntoSyntheticUserMessageAndStrippedFromSnapshotsAndHistory() throws Exception {
+        String base64Png = "iVBORw0KGgo=";
+        dev.javaharness.spi.workspace.WorkspaceTools visualTools = new dev.javaharness.spi.workspace.WorkspaceTools() {
+            @Override
+            public String workspace() {
+                return "";
+            }
+
+            @Override
+            public List<dev.javaharness.spi.tool.ToolDefinition> definitions() {
+                return List.of(new dev.javaharness.spi.tool.ToolDefinition(
+                        "desktop_observe", "Observe screen", java.util.Map.of("type", "object")));
+            }
+
+            @Override
+            public Result execute(ToolCall call, dev.javaharness.spi.model.ModelProvider.Cancellation cancellation) {
+                return new Result(true, "window=Demo", List.of(new ModelImage("shot.png", "image/png", base64Png)));
+            }
+        };
+        serve(exchange -> {
+            headers(exchange);
+            if (calls.get() == 1) {
+                write(
+                        exchange,
+                        toolChunk("[" + toolDelta(0, "obs_1", "desktop_observe", "{}") + "]", "tool_calls")
+                                + "data: [DONE]\n\n");
+            } else {
+                var request = new ObjectMapper().readTree(body.get());
+                var messages = request.path("messages");
+                // system + user + assistant + tool(plain string) + synthetic user(image_url)
+                assertThat(messages).hasSize(5);
+                assertThat(messages.get(3).path("role").asText()).isEqualTo("tool");
+                assertThat(messages.get(3).path("tool_call_id").asText()).isEqualTo("obs_1");
+                assertThat(messages.get(3).path("content").isTextual()).isTrue();
+                assertThat(messages.get(3).path("content").asText()).isEqualTo("window=Demo");
+                assertThat(messages.get(4).path("role").asText()).isEqualTo("user");
+                var parts = messages.get(4).path("content");
+                assertThat(parts.isArray()).isTrue();
+                assertThat(parts.get(0).path("type").asText()).isEqualTo("text");
+                assertThat(parts.get(0).path("text").asText()).contains("obs_1");
+                assertThat(parts.get(1).path("type").asText()).isEqualTo("image_url");
+                assertThat(parts.get(1).path("image_url").path("url").asText())
+                        .isEqualTo("data:image/png;base64," + base64Png);
+                write(exchange, chunk("已观察到窗口", "stop") + "data: [DONE]\n\n");
+            }
+        });
+        try (var model = provider();
+                var engine = new DefaultAgentEngine(store, model, Duration.ofSeconds(10), 32_000, visualTools, 8)) {
+            Run run = settled(submit(engine));
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(run.output()).isEqualTo("已观察到窗口");
+
+            // Persisted request snapshot keeps image metadata but strips base64 payload.
+            var step2Snapshot = store.modelRequests(run.id()).get(1);
+            ModelMessage persistedTool = step2Snapshot.messages().get(2);
+            assertThat(persistedTool.role()).isEqualTo("tool");
+            assertThat(persistedTool.images())
+                    .singleElement()
+                    .extracting(ModelImage::name, ModelImage::mediaType, ModelImage::data)
+                    .containsExactly("shot.png", "image/png", "");
+
+            // Completed conversation history strips tool images completely and keeps text + placeholder.
+            var conversation = store.conversation(run.id());
+            assertThat(conversation).allSatisfy(msg -> assertThat(msg.images()).isEmpty());
+            assertThat(conversation.get(2).content()).contains("window=Demo", "含 1 张图片");
+        }
+    }
 }

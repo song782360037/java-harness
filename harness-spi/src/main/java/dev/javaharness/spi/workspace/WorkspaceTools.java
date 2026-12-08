@@ -1,5 +1,6 @@
 package dev.javaharness.spi.workspace;
 
+import dev.javaharness.spi.model.ModelImage;
 import dev.javaharness.spi.model.ModelProvider;
 import dev.javaharness.spi.tool.ToolCall;
 import dev.javaharness.spi.tool.ToolDefinition;
@@ -7,7 +8,16 @@ import java.util.List;
 
 /** 运行可在工作区上执行的工具集合，实现通常以装饰器方式逐层叠加。 */
 public interface WorkspaceTools {
-    record Result(boolean success, String output) {}
+    record Result(boolean success, String output, List<ModelImage> images) {
+        public Result(boolean success, String output) {
+            this(success, output, List.of());
+        }
+
+        public Result {
+            output = output == null ? "" : output;
+            images = images == null ? List.of() : List.copyOf(images);
+        }
+    }
 
     String workspace();
 

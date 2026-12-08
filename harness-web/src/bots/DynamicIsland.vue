@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { activeDesktopControl, refreshDesktopControlStatus, triggerDesktopEmergencyStop } from '../desktopControl'
 import UiIcon from '../UiIcon.vue'
 import BotDebugCard from './BotDebugCard.vue'
 import BotLookAvatar from './BotLookAvatar.vue'
@@ -41,6 +42,20 @@ const debugContext = ref<BotDebugContext | null>(null)
 const debugTraces = ref<BotDebugTrace[]>([])
 const debugChanges = ref<BotChange[]>([])
 const debugLoading = ref(false)
+const desktopStopping = ref(false)
+
+async function stopDesktopControl() {
+  if (desktopStopping.value) return
+  desktopStopping.value = true
+  try {
+    await triggerDesktopEmergencyStop()
+    await refreshDesktopControlStatus().catch(() => {})
+  } catch {
+    // 忽略瞬时错误，用户仍可通过快捷键或横幅急停
+  } finally {
+    desktopStopping.value = false
+  }
+}
 
 const activeTask = computed(() => props.card?.activeTasks[0] || null)
 const crossBotReply = computed(() => {
@@ -167,7 +182,8 @@ function formatNoticeTime(iso: string): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-const mode = computed<'levelup' | 'reply' | 'notice' | 'task' | 'idle'>(() => {
+const mode = computed<'desktop' | 'levelup' | 'reply' | 'notice' | 'task' | 'idle'>(() => {
+  if (activeDesktopControl.value?.active) return 'desktop'
   if (levelUpInfo.value) return 'levelup'
   if (crossBotReply.value) return 'reply'
   if (props.notice) return 'notice'
@@ -183,8 +199,19 @@ const mode = computed<'levelup' | 'reply' | 'notice' | 'task' | 'idle'>(() => {
     @mouseenter="emit('hoverChange', true)"
     @mouseleave="emit('hoverChange', false)"
   >
+    <!-- Active Desktop Control Pill -->
+    <div v-if="mode === 'desktop' && activeDesktopControl?.active && !expanded" class="dynamic-island is-desktop" role="status">
+      <span class="island-pulse is-danger" aria-hidden="true"></span>
+      <UiIcon name="monitor" :size="14" />
+      <span class="island-title">AI 操控 {{ activeDesktopControl.targetApp || '本机桌面' }}</span>
+      <span v-if="activeDesktopControl.action" class="island-sub">{{ activeDesktopControl.action }}</span>
+      <button type="button" class="island-desktop-stop" :disabled="desktopStopping" @click.stop="stopDesktopControl">
+        {{ desktopStopping ? '急停中…' : '急停' }}
+      </button>
+    </div>
+
     <!-- Level-Up Celebration Card -->
-    <div v-if="mode === 'levelup' && levelUpInfo && !expanded" class="island-popover is-levelup">
+    <div v-else-if="mode === 'levelup' && levelUpInfo && !expanded" class="island-popover is-levelup">
       <LevelUpCard :card="levelUpInfo.card" :new-level="levelUpInfo.level" @dismiss="emit('dismissNotice')" />
     </div>
 

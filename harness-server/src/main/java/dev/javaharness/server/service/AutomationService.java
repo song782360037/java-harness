@@ -311,11 +311,14 @@ public final class AutomationService implements AutoCloseable {
         String title = automation.name() + " · " + TITLE_TIME.format(now.atZone(zone));
         if (title.length() > 100)
             title = automation.name().substring(0, Math.min(automation.name().length(), 100));
+        final String runTitle = title;
         if (!automation.flowId().isEmpty()) {
             if (flowOrchestrator == null)
                 return store.record(automation.id(), trigger, scheduledFor, now, "FAILED", "流水线服务未启用", null);
             try {
-                var item = flowOrchestrator.start(automation.flowId(), title, automation.prompt());
+                var item = unattended.runAsUnattended(
+                        () -> flowOrchestrator.start(automation.flowId(), runTitle, automation.prompt()));
+                unattended.markSessionUnattended(item.sessionId());
                 return store.record(
                         automation.id(),
                         trigger,

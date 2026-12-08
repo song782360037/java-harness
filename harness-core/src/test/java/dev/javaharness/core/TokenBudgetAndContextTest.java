@@ -32,7 +32,9 @@ class TokenBudgetAndContextTest {
         var withToolCall = new ModelMessage(
                 "assistant", "", List.of(new ToolCall("call-1", "read_file", "{\"path\":\"README.md\"}")), null);
         var toolDef = new ToolDefinition(
-                "read_file", "Read a file", Map.of("type", "object", "properties", Map.of("path", Map.of("type", "string"))));
+                "read_file",
+                "Read a file",
+                Map.of("type", "object", "properties", Map.of("path", Map.of("type", "string"))));
 
         assertEquals(budget.message(plain) + TokenBudget.IMAGE_TOKENS, budget.message(withImage));
         assertTrue(budget.message(withToolCall) > budget.message(plain));
@@ -52,7 +54,14 @@ class TokenBudgetAndContextTest {
                 run("r-other-ws", "s1", "other ws", RunStatus.COMPLETED, "openai-compatible", "ans", "/ws/b"),
                 run("r-blank", "s1", "blank", RunStatus.COMPLETED, "openai-compatible", "   ", "/ws/a"),
                 run("r-old", "s1", "p".repeat(120), RunStatus.COMPLETED, "openai-compatible", "a".repeat(120), "/ws/a"),
-                run("r-recent", "s1", "recent prompt", RunStatus.COMPLETED, "openai-compatible", "recent answer", "/ws/a"));
+                run(
+                        "r-recent",
+                        "s1",
+                        "recent prompt",
+                        RunStatus.COMPLETED,
+                        "openai-compatible",
+                        "recent answer",
+                        "/ws/a"));
 
         var req = ctx.build(current, history);
         assertEquals(5, req.context().excludedTurns());
@@ -69,11 +78,28 @@ class TokenBudgetAndContextTest {
         var ctx = new ConversationContext(CHAR_COUNTER, 800);
         Run current = run("r-cur", "s1", "now what?", RunStatus.RUNNING, "openai-compatible", "", "/ws/a");
         List<Run> history = List.of(
-                run("r1", "s1", "turn1 " + "x".repeat(220), RunStatus.COMPLETED, "openai-compatible", "ans1 " + "y".repeat(220), "/ws/a"),
-                run("r2", "s1", "turn2 " + "x".repeat(220), RunStatus.COMPLETED, "openai-compatible", "ans2 " + "y".repeat(220), "/ws/a"),
+                run(
+                        "r1",
+                        "s1",
+                        "turn1 " + "x".repeat(220),
+                        RunStatus.COMPLETED,
+                        "openai-compatible",
+                        "ans1 " + "y".repeat(220),
+                        "/ws/a"),
+                run(
+                        "r2",
+                        "s1",
+                        "turn2 " + "x".repeat(220),
+                        RunStatus.COMPLETED,
+                        "openai-compatible",
+                        "ans2 " + "y".repeat(220),
+                        "/ws/a"),
                 run("r3", "s1", "turn3 short", RunStatus.COMPLETED, "openai-compatible", "ans3 short", "/ws/a"));
 
-        var h = ctx.history(current, history, r -> List.of(new ModelMessage("user", r.prompt()), new ModelMessage("assistant", r.output())));
+        var h = ctx.history(
+                current,
+                history,
+                r -> List.of(new ModelMessage("user", r.prompt()), new ModelMessage("assistant", r.output())));
         var calls = new AtomicInteger();
         var compacted = ctx.build(h, null, (prev, turns, maxTokens) -> {
             calls.incrementAndGet();
@@ -105,7 +131,10 @@ class TokenBudgetAndContextTest {
         List<Run> history = List.of(
                 run("r1", "s1", "a".repeat(300), RunStatus.COMPLETED, "openai-compatible", "b".repeat(300), ""),
                 run("r2", "s1", "keep me", RunStatus.COMPLETED, "openai-compatible", "kept ans", ""));
-        var h = ctx.history(current, history, r -> List.of(new ModelMessage("user", r.prompt()), new ModelMessage("assistant", r.output())));
+        var h = ctx.history(
+                current,
+                history,
+                r -> List.of(new ModelMessage("user", r.prompt()), new ModelMessage("assistant", r.output())));
 
         var res = ctx.build(h, null, (prev, turns, maxTokens) -> "   ");
         assertNull(res.updated());
@@ -121,7 +150,26 @@ class TokenBudgetAndContextTest {
     }
 
     private static Run run(
-            String id, String sessionId, String prompt, RunStatus status, String provider, String output, String workspace) {
-        return new Run(id, sessionId, "req-" + id, prompt, "NORMAL", status, output, "", Instant.EPOCH, provider, "gpt", null, workspace);
+            String id,
+            String sessionId,
+            String prompt,
+            RunStatus status,
+            String provider,
+            String output,
+            String workspace) {
+        return new Run(
+                id,
+                sessionId,
+                "req-" + id,
+                prompt,
+                "NORMAL",
+                status,
+                output,
+                "",
+                Instant.EPOCH,
+                provider,
+                "gpt",
+                null,
+                workspace);
     }
 }

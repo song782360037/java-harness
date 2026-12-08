@@ -62,6 +62,9 @@ public final class SettingsService implements RunConfigurationSource {
     private volatile java.util.function.BiFunction<Session, RunExtension, RunExtension> imDecorator;
     // Optional send_im_notification tool handler injected into runs.
     private volatile ImNotificationTools.Notifier imNotifier;
+    // Optional local desktop control decorator & visual retention supplier.
+    private volatile java.util.function.BiFunction<Session, RunExtension, RunExtension> desktopControl;
+    private volatile java.util.function.IntSupplier keepRecentToolImageSteps;
 
     public SettingsService(JdbcSettingsStore store, HarnessSettings initial) {
         this(store, initial, null);
@@ -282,6 +285,15 @@ public final class SettingsService implements RunConfigurationSource {
     public RunExtension extensions(Session session, String prompt) {
         var extension = plugins == null ? RunExtension.none() : plugins.prepare(session, prompt);
         if (unattended.commandsBlocked(session.id())) extension = withoutCommands(extension);
+        var desktopDecorator = desktopControl;
+        if (desktopDecorator != null) {
+            try {
+                extension = desktopDecorator.apply(session, extension);
+            } catch (RuntimeException error) {
+                extension.close();
+                throw error;
+            }
+        }
         var botDecorator = bots;
         if (botDecorator != null) {
             try {
@@ -353,6 +365,16 @@ public final class SettingsService implements RunConfigurationSource {
         this.webSearch = webSearch;
     }
 
+    /** Attach local desktop control tool decorator; disabled settings pass through unchanged. */
+    public void useDesktopControl(java.util.function.BiFunction<Session, RunExtension, RunExtension> decorator) {
+        this.desktopControl = decorator;
+    }
+
+    /** Attach visual sliding-window screenshot step retention count. */
+    public void useKeepRecentToolImageSteps(java.util.function.IntSupplier supplier) {
+        this.keepRecentToolImageSteps = supplier;
+    }
+
     /** Add the todo checklist, optional web tools, project instructions, and when someone can answer, the question tool. */
     private static RunExtension withInteraction(
             RunExtension extension,
@@ -393,6 +415,10 @@ public final class SettingsService implements RunConfigurationSource {
 
             public void settled(Run run) {
                 extension.settled(run);
+            }
+
+            public int keepRecentToolImageSteps() {
+                return extension.keepRecentToolImageSteps();
             }
 
             public void close() {
@@ -440,6 +466,10 @@ public final class SettingsService implements RunConfigurationSource {
                 return extension.useDefaultGuidance();
             }
 
+            public int keepRecentToolImageSteps() {
+                return extension.keepRecentToolImageSteps();
+            }
+
             public void close() {
                 extension.close();
             }
@@ -479,6 +509,9 @@ public final class SettingsService implements RunConfigurationSource {
         var chosen = new ModelSelection(
                 profile.id(),
                 selection.reasoningEffort() == null ? profile.reasoningEffort() : selection.reasoningEffort());
+        int keepSteps = keepRecentToolImageSteps == null
+                ? RunConfiguration.DEFAULT_KEEP_RECENT_TOOL_IMAGE_STEPS
+                : Math.max(1, Math.min(32, keepRecentToolImageSteps.getAsInt()));
         return new RunConfiguration(
                 info(captured),
                 Duration.ofSeconds(captured.runTimeoutSeconds()),
@@ -514,6 +547,7 @@ public final class SettingsService implements RunConfigurationSource {
                         throw new ModelException("会话工作区不可访问，请确认目录仍存在，或切换工作区后重试");
                     }
                 },
-                chosen);
+                chosen,
+                keepSteps);
     }
 }

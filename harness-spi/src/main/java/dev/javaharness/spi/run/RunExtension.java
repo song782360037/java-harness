@@ -35,6 +35,14 @@ public interface RunExtension extends AutoCloseable {
         return true;
     }
 
+    /**
+     * Override for how many recent image-producing tool steps keep raw images attached in model requests.
+     * Negative values defer to {@link RunConfiguration#keepRecentToolImageSteps()}.
+     */
+    default int keepRecentToolImageSteps() {
+        return -1;
+    }
+
     @Override
     void close();
 

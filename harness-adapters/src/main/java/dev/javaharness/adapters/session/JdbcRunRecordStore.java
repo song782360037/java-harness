@@ -85,8 +85,8 @@ final class JdbcRunRecordStore {
         return content.equals(prompt) || content.startsWith(RunInput.TAG) && content.endsWith(prompt);
     }
 
-    /** Snapshots keep image names and types only; the image bytes are already kept with the attachments. */
-    private static ModelRequest withoutImageData(ModelRequest request) {
+    /** Snapshots keep image names and types only; raw image bytes are stripped for both user and tool messages. */
+    static ModelRequest withoutImageData(ModelRequest request) {
         if (request.messages().stream().allMatch(message -> message.images().isEmpty())) return request;
         var messages = request.messages().stream()
                 .map(message -> message.images().isEmpty()
@@ -213,10 +213,20 @@ final class JdbcRunRecordStore {
                 || !attached(messages.getFirst().content(), current.prompt())) {
             throw new HarnessException("CONFLICT", "完成记录与任务不匹配");
         }
+        var sanitized = messages.stream()
+                .map(message -> message.images().isEmpty()
+                        ? message
+                        : new ModelMessage(
+                                message.role(),
+                                message.content(),
+                                message.toolCalls(),
+                                message.toolCallId(),
+                                List.of()))
+                .toList();
         jdbc.update(
                 "INSERT INTO harness_conversation(run_id,messages_json) VALUES (?,?)",
                 current.id(),
-                JdbcSessionStore.encode(messages));
+                JdbcSessionStore.encode(sanitized));
     }
 
     void beginTools(

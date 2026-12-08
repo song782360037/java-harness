@@ -14,6 +14,7 @@ public final class TokenBudget {
     private static final int REQUEST_OVERHEAD = 8;
     /** Conservative per-image estimate: providers charge by resolution, which the local tokenizer cannot see. */
     public static final int IMAGE_TOKENS = 1600;
+
     private final TokenCounter counter;
 
     public TokenBudget(TokenCounter counter) {

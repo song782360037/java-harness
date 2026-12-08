@@ -91,7 +91,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
 
     private record ResolvedModel(ModelSelection selection, String modelLabel, String fallbackFrom) {}
 
-    private record ActiveChat(String botId, String runId, String modelLabel, String fallbackFrom) {}
+    private record ActiveChat(String botId, String runId, String modelLabel, String fallbackFrom, boolean fromLan) {}
 
     private record PendingTaskLaunch(
             String taskId,
@@ -102,7 +102,9 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
             String playbookId,
             String instruction,
             ModelSelection selection,
-            ApprovalMode approvalMode) {}
+            ApprovalMode approvalMode,
+            boolean unattendedRun,
+            boolean fromLan) {}
 
     private final BotStore store;
     private final SessionStore sessions;
@@ -116,6 +118,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
 
     private final Map<String, ActiveChat> activeChats = new HashMap<>();
     private final Map<String, List<QueuedMessage>> queuedByBot = new HashMap<>();
+    private final java.util.Set<String> lanQueuedBotIds = new java.util.HashSet<>();
     private final Map<String, String> activeTaskRuns = new HashMap<>();
     private final Deque<PendingTaskLaunch> waitingTasks = new ArrayDeque<>();
     private final Map<String, ScheduledFuture<?>> taskTimers = new HashMap<>();
@@ -134,6 +137,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
     private CommandService commands;
     private ComposerInputService composerInputs;
     private LocalSecretCipher secretCipher;
+    private UnattendedSubmissions unattended;
     private volatile java.util.function.Consumer<TaskOutcome> onTaskOutcome;
     private volatile boolean closed;
 
@@ -172,6 +176,10 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
 
     public void useSecretCipher(LocalSecretCipher secretCipher) {
         this.secretCipher = secretCipher;
+    }
+
+    public void useUnattended(UnattendedSubmissions unattended) {
+        this.unattended = unattended;
     }
 
     public void onTaskOutcome(java.util.function.Consumer<TaskOutcome> listener) {
@@ -321,6 +329,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                 bot, ids, fallbackAttachmentsJson, composerInputs, libraryRoot, json, this::writeVoid, store);
         String miniAppContextNote = BotMessageSupport.buildMiniAppContextNote(store, viewingMiniAppId, fromMiniApp);
         String combinedNote = BotMessageSupport.combineNotes(prepared.libraryNote(), miniAppContextNote);
+        boolean fromLan = unattended != null && unattended.isLanCompanionContext();
         if (activeChats.containsKey(botId)) {
             var queued = new QueuedMessage(
                     UUID.randomUUID().toString(),
@@ -331,6 +340,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                     prepared.attachmentsJson(),
                     Instant.now());
             queuedByBot.computeIfAbsent(botId, key -> new ArrayList<>()).add(queued);
+            if (fromLan) lanQueuedBotIds.add(botId);
             writeVoid(() -> store.bumpBotSeq(botId));
             return new PostResult(true, null, queued);
         }
@@ -349,7 +359,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                 "",
                 ""));
         String prompt = BotMessageSupport.buildUserPrompt(text, quoteSeq, quotePreview, combinedNote);
-        startChatTurnLocked(bot, prompt, prepared.runInput(), ids);
+        startChatTurnLocked(bot, prompt, prepared.runInput(), ids, fromLan);
         return new PostResult(false, entry, null);
     }
 
@@ -521,6 +531,17 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                     silentTargetChat);
         });
 
+        boolean originFromLan;
+        synchronized (this) {
+            ActiveChat originChat = activeChats.get(originBotId);
+            originFromLan = (unattended != null && unattended.isLanCompanionContext())
+                    || (originChat != null && originChat.fromLan());
+        }
+        boolean originUnattended = unattended != null && unattended.isUnattendedContext();
+        if (unattended != null) {
+            if (originUnattended) unattended.markSessionUnattended(task.sessionId());
+            if (originFromLan) unattended.markSessionLanCompanion(task.sessionId());
+        }
         var launch = new PendingTaskLaunch(
                 task.id(),
                 task.sessionId(),
@@ -530,7 +551,9 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                 playbookId == null ? "" : playbookId,
                 cleanInstruction,
                 resolved.selection(),
-                approvalMode);
+                approvalMode,
+                originUnattended,
+                originFromLan);
 
         boolean launchNow;
         int maxConcurrent = Math.max(1, store.ensureLimits().maxConcurrentTasks());
@@ -560,13 +583,17 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                 submission = externalAgents.submitDirect(
                         launch.sessionId(), UUID.randomUUID().toString(), acpPrompt, launch.externalAgentId());
             } else {
-                submission = engine.submit(
+                Supplier<SessionStore.Submission> submit = () -> engine.submit(
                         launch.sessionId(),
                         UUID.randomUUID().toString(),
                         launch.instruction(),
                         "NORMAL",
                         launch.selection(),
                         launch.approvalMode());
+                submission = unattended != null && (launch.unattendedRun() || launch.fromLan())
+                        ? unattended.submitWithOrigin(
+                                launch.sessionId(), true, launch.unattendedRun(), launch.fromLan(), submit)
+                        : submit.get();
             }
             String runId = submission.run().id();
             int timeoutMinutes = Math.max(1, store.ensureLimits().taskTimeoutMinutes());
@@ -830,7 +857,8 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
         silenceMonitor.checkRuns(activeChatRunIds, activeTaskRunIds, externalAgents);
     }
 
-    private void startChatTurnLocked(Bot bot, String prompt, RunInput runInput, List<String> attachmentIds) {
+    private void startChatTurnLocked(
+            Bot bot, String prompt, RunInput runInput, List<String> attachmentIds, boolean fromLan) {
         ResolvedModel resolved = resolveModel(bot.chatProfileId(), bot.chatReasoningEffort());
         RunInput effectiveInput = runInput == null ? RunInput.EMPTY : runInput;
         var submission = engine.submit(
@@ -846,7 +874,8 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
         }
         activeChats.put(
                 bot.id(),
-                new ActiveChat(bot.id(), submission.run().id(), resolved.modelLabel(), resolved.fallbackFrom()));
+                new ActiveChat(
+                        bot.id(), submission.run().id(), resolved.modelLabel(), resolved.fallbackFrom(), fromLan));
         writeVoid(() -> store.bumpBotSeq(bot.id()));
     }
 
@@ -975,6 +1004,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
             }
 
             List<QueuedMessage> queued = queuedByBot.remove(botId);
+            boolean queuedFromLan = lanQueuedBotIds.remove(botId);
             if (!closed && queued != null && !queued.isEmpty()) {
                 String merged = BotMessageSupport.mergeQueued(queued);
                 Long quoteSeq = queued.getFirst().quoteSeq();
@@ -1000,7 +1030,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                         ""));
                 String nextPrompt =
                         BotMessageSupport.buildUserPrompt(merged, quoteSeq, quotePreview, prepared.libraryNote());
-                startChatTurnLocked(currentBot, nextPrompt, prepared.runInput(), mergedIds);
+                startChatTurnLocked(currentBot, nextPrompt, prepared.runInput(), mergedIds, queuedFromLan);
             }
         }
         if (run.status() == RunStatus.COMPLETED) {
@@ -1139,7 +1169,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                                     Instant.now()));
                 } else {
                     try {
-                        startChatTurnLocked(origin, synthesisPrompt, RunInput.EMPTY, List.of());
+                        startChatTurnLocked(origin, synthesisPrompt, RunInput.EMPTY, List.of(), false);
                     } catch (RuntimeException error) {
                         log.warn("Could not trigger synthesis turn on {}", origin.id(), error);
                     }

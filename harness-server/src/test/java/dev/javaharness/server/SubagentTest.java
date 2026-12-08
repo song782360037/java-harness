@@ -54,7 +54,8 @@ class SubagentTest {
     void setup() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
         Flyway.configure().dataSource(ds).load().migrate();
-        store = new JdbcSessionStore(new JdbcTemplate(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
+        store = new JdbcSessionStore(
+                new JdbcTemplate(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
         Files.writeString(directory.resolve("App.java"), "class App {}\n");
         tools = withReviewTools(new LocalWorkspaceTools(directory, Duration.ofSeconds(5)));
     }
@@ -121,8 +122,8 @@ class SubagentTest {
     }
 
     static ToolCall delegate(String id, String agent, String prompt) throws Exception {
-        String json = new ObjectMapper()
-                .writeValueAsString(Map.of("agent", agent, "description", "调查", "prompt", prompt));
+        String json =
+                new ObjectMapper().writeValueAsString(Map.of("agent", agent, "description", "调查", "prompt", prompt));
         return new ToolCall(id, "delegate_task", json);
     }
 
@@ -140,7 +141,8 @@ class SubagentTest {
     }
 
     Run settled(String runId) {
-        await().atMost(Duration.ofSeconds(10)).until(() -> !store.run(runId).status().active());
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> !store.run(runId).status().active());
         return store.run(runId);
     }
 
@@ -200,7 +202,8 @@ class SubagentTest {
             assertThat(snapshot.session().workspace()).isEmpty();
 
             // Root tools: workspace tools, read_tool_output and delegate_task; children never delegate.
-            ModelRequest root = requests.stream().filter(value -> !child(value)).findFirst().orElseThrow();
+            ModelRequest root =
+                    requests.stream().filter(value -> !child(value)).findFirst().orElseThrow();
             assertThat(names(root)).contains("propose_command", "read_tool_output", "delegate_task");
             ModelRequest explore = requests.stream()
                     .filter(value -> child(value) && task(value).equals(quoted))
@@ -285,7 +288,8 @@ class SubagentTest {
             String general = children.get(0).run().id();
             // Only general's proposal reached the tools: under the root, with the child-scoped call id.
             assertThat(routed).containsExactly(List.of(parent.id(), general + ":c1", "propose_file_change"));
-            assertThat(store.tools(general)).extracting(ToolExecution::callId, ToolExecution::status)
+            assertThat(store.tools(general))
+                    .extracting(ToolExecution::callId, ToolExecution::status)
                     .containsExactly(tuple("c1", "COMPLETED"));
             // Commands and explore's proposals are refused inside the child and reported back to it.
             for (int index : new int[] {1, 2})
@@ -307,13 +311,15 @@ class SubagentTest {
         String session = store.createSession("cancel").id();
         try (var engine = engine(model, Duration.ofSeconds(60))) {
             Run parent = submit(engine, session);
-            await().atMost(Duration.ofSeconds(5)).until(() -> !store.subagents(parent.id()).isEmpty());
+            await().atMost(Duration.ofSeconds(5))
+                    .until(() -> !store.subagents(parent.id()).isEmpty());
             String child = store.subagents(parent.id()).getFirst().run().id();
             engine.cancel(parent.id());
             assertThat(settled(parent.id()).status()).isEqualTo(RunStatus.CANCELLED);
             assertThat(store.run(child).status()).isEqualTo(RunStatus.CANCELLED);
-            assertThat(store.tools(parent.id())).singleElement().satisfies(tool -> assertThat(tool.status())
-                    .isEqualTo("CANCELLED"));
+            assertThat(store.tools(parent.id()))
+                    .singleElement()
+                    .satisfies(tool -> assertThat(tool.status()).isEqualTo("CANCELLED"));
         }
     }
 
@@ -328,13 +334,15 @@ class SubagentTest {
         String session = store.createSession("stop-child").id();
         try (var engine = engine(model, Duration.ofSeconds(60))) {
             Run parent = submit(engine, session);
-            await().atMost(Duration.ofSeconds(5)).until(() -> !store.subagents(parent.id()).isEmpty());
+            await().atMost(Duration.ofSeconds(5))
+                    .until(() -> !store.subagents(parent.id()).isEmpty());
             String child = store.subagents(parent.id()).getFirst().run().id();
             engine.cancel(child);
             assertThat(settled(parent.id()).status()).isEqualTo(RunStatus.COMPLETED);
             assertThat(store.run(child).status()).isEqualTo(RunStatus.CANCELLED);
-            assertThat(store.tools(parent.id())).singleElement().satisfies(tool -> assertThat(tool.status())
-                    .isEqualTo("FAILED"));
+            assertThat(store.tools(parent.id()))
+                    .singleElement()
+                    .satisfies(tool -> assertThat(tool.status()).isEqualTo("FAILED"));
         }
     }
 
@@ -345,7 +353,8 @@ class SubagentTest {
             if (request.step() > 1) return answer("完成");
             // An invalid call first: it fails without taking one of the four parallel slots.
             var calls = new java.util.ArrayList<ToolCall>();
-            calls.add(new ToolCall("bad", "delegate_task", "{\"agent\":\"planner\",\"description\":\"x\",\"prompt\":\"y\"}"));
+            calls.add(new ToolCall(
+                    "bad", "delegate_task", "{\"agent\":\"planner\",\"description\":\"x\",\"prompt\":\"y\"}"));
             for (int i = 1; i <= 5; i++) calls.add(delegate("d" + i, "explore", "任务" + i));
             return new ModelTurn("", calls);
         });
@@ -396,5 +405,108 @@ class SubagentTest {
         assertThat(store.snapshot(session).session()).isNotNull();
         store.deleteSession(session);
         assertThatThrownBy(() -> store.run(child.id())).hasMessageContaining("不存在");
+    }
+
+    @Test
+    void desktopSubagentIsHiddenWithoutDesktopToolsAndScopedWhenDesktopToolsExist() throws Exception {
+        // 1. Without desktop_* tools, delegate_task schema has no desktop role and calling agent=desktop fails.
+        var noDesktopModel = model((request, cancel) -> {
+            if (request.step() == 1) {
+                var delegateDef = request.tools().stream()
+                        .filter(def -> def.name().equals("delegate_task"))
+                        .findFirst()
+                        .orElseThrow();
+                @SuppressWarnings("unchecked")
+                var props = (Map<String, Object>) delegateDef.parameters().get("properties");
+                @SuppressWarnings("unchecked")
+                var agentProp = (Map<String, Object>) props.get("agent");
+                assertThat(agentProp.get("enum")).isEqualTo(List.of("explore", "general"));
+                return new ModelTurn("", List.of(delegate("d-bad", "desktop", "点击窗口")));
+            }
+            return answer("桌面子智能体不可用");
+        });
+        String session1 = store.createSession("no-desktop").id();
+        try (var engine = engine(noDesktopModel, Duration.ofSeconds(60))) {
+            Run run = settled(submit(engine, session1).id());
+            assertThat(run.status()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(store.subagents(run.id())).isEmpty();
+            assertThat(store.tools(run.id())).singleElement().satisfies(tool -> {
+                assertThat(tool.status()).isEqualTo("FAILED");
+                assertThat(tool.output()).contains("explore", "general");
+            });
+        }
+
+        // 2. With desktop_* tools, desktop subagent is advertised, scoped, and excluded from explore.
+        requests.clear();
+        WorkspaceTools base = tools;
+        WorkspaceTools withDesktop = new WorkspaceTools() {
+            public String workspace() {
+                return base.workspace();
+            }
+
+            public List<ToolDefinition> definitions() {
+                var list = new java.util.ArrayList<>(base.definitions());
+                list.add(new ToolDefinition("load_skill", "load skill", Map.of("type", "object")));
+                list.add(new ToolDefinition("desktop_windows", "list windows", Map.of("type", "object")));
+                list.add(new ToolDefinition("desktop_observe", "observe window", Map.of("type", "object")));
+                return List.copyOf(list);
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancellation) throws Exception {
+                return execute("", call, cancellation);
+            }
+
+            public Result execute(String runId, ToolCall call, ModelProvider.Cancellation cancellation)
+                    throws Exception {
+                if (call.name().equals("desktop_observe")) {
+                    return new Result(
+                            true,
+                            "observed Calculator",
+                            List.of(new dev.javaharness.spi.model.ModelImage("calc.png", "image/png", "iVBORw0KGgo=")));
+                }
+                return base.execute(runId, call, cancellation);
+            }
+        };
+        var desktopModel = model((request, cancel) -> {
+            if (child(request)) {
+                if (request.instructions().contains("desktop")) {
+                    if (request.step() == 1) {
+                        assertThat(names(request))
+                                .containsExactlyInAnyOrder(
+                                        "desktop_windows", "desktop_observe", "load_skill", "read_tool_output");
+                        assertThat(request.instructions())
+                                .contains("desktop_observe", "elementToken", "BACKGROUND", "stale_element_token");
+                        return new ModelTurn("", List.of(new ToolCall("obs1", "desktop_observe", "{}")));
+                    }
+                    assertThat(request.messages().getLast().images()).hasSize(1);
+                    return answer("桌面观测完成：Calculator");
+                }
+                assertThat(names(request)).doesNotContain("desktop_windows", "desktop_observe");
+                return answer("代码探索完成");
+            }
+            if (request.step() == 1) {
+                var delegateDef = request.tools().stream()
+                        .filter(def -> def.name().equals("delegate_task"))
+                        .findFirst()
+                        .orElseThrow();
+                @SuppressWarnings("unchecked")
+                var props = (Map<String, Object>) delegateDef.parameters().get("properties");
+                @SuppressWarnings("unchecked")
+                var agentProp = (Map<String, Object>) props.get("agent");
+                assertThat(agentProp.get("enum")).isEqualTo(List.of("explore", "general", "desktop"));
+                return new ModelTurn(
+                        "", List.of(delegate("d-desk", "desktop", "查看计算器"), delegate("d-exp", "explore", "查看代码")));
+            }
+            return answer("全部完成");
+        });
+        String session2 = store.createSession("with-desktop").id();
+        try (var engine = new DefaultAgentEngine(store, desktopModel, Duration.ofSeconds(60), 32000, withDesktop, 8)) {
+            Run parent = settled(submit(engine, session2).id());
+            assertThat(parent.status()).as(parent.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(store.subagents(parent.id()))
+                    .extracting(SubagentRun::agent)
+                    .containsExactly("desktop", "explore");
+            assertThat(store.conversation(parent.id()).get(2).content()).contains("桌面观测完成：Calculator");
+        }
     }
 }

@@ -37,18 +37,7 @@ public class TaskActivityService {
                 String attentionKey,
                 OffsetDateTime createdAt,
                 OffsetDateTime updatedAt) {
-            this(
-                    id,
-                    sessionId,
-                    flowId,
-                    flowItemId,
-                    "",
-                    title,
-                    source,
-                    status,
-                    attentionKey,
-                    createdAt,
-                    updatedAt);
+            this(id, sessionId, flowId, flowItemId, "", title, source, status, attentionKey, createdAt, updatedAt);
         }
     }
 
@@ -71,6 +60,7 @@ public class TaskActivityService {
                     FROM (
                         SELECT run_id,'APPROVAL' kind,id FROM harness_command WHERE status='PENDING'
                         UNION ALL SELECT run_id,'APPROVAL',id FROM harness_external_approval WHERE status='PENDING'
+                        UNION ALL SELECT run_id,'APPROVAL',id FROM harness_desktop_approval WHERE status='PENDING'
                         UNION ALL SELECT run_id,'ANSWER',id FROM harness_question WHERE status='PENDING'
                         UNION ALL SELECT run_id,CASE WHEN interaction_kind='permission' THEN 'APPROVAL' ELSE 'ANSWER' END,id
                             FROM harness_external_interaction WHERE status='PENDING'

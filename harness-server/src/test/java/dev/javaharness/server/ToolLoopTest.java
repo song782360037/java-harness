@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import dev.javaharness.adapters.session.JdbcSessionStore;
 import dev.javaharness.adapters.workspace.LocalWorkspaceTools;
 import dev.javaharness.core.DefaultAgentEngine;
+import dev.javaharness.spi.model.ModelImage;
 import dev.javaharness.spi.model.ModelInfo;
 import dev.javaharness.spi.model.ModelMessage;
 import dev.javaharness.spi.model.ModelProvider;
@@ -128,7 +129,8 @@ class ToolLoopTest {
 
     @Test
     void orderedToolsSnapshotsAndWholeHistorySurviveDatabaseReopen() {
-        String url = "jdbc:h2:file:" + directory.resolve("history").toString().replace('\\', '/') + ";DB_CLOSE_DELAY=-1";
+        String url =
+                "jdbc:h2:file:" + directory.resolve("history").toString().replace('\\', '/') + ";DB_CLOSE_DELAY=-1";
         open(url);
         ModelProvider model = model((request, cancel) -> request.step() == 1
                 ? new ModelTurn(
@@ -618,5 +620,126 @@ class ToolLoopTest {
         assertThat(migrated.run("r").workspace()).isEmpty();
         assertThat(migrated.conversation("r"))
                 .containsExactly(new ModelMessage("user", "old"), new ModelMessage("assistant", "answer"));
+    }
+
+    @Test
+    void visualSlidingWindowPrunesOlderToolImagesAndChangingScreenshotsDoNotStall() {
+        var stepCounter = new AtomicInteger();
+        WorkspaceTools observer = new WorkspaceTools() {
+            public String workspace() {
+                return tools.workspace();
+            }
+
+            public List<ToolDefinition> definitions() {
+                return List.of(new ToolDefinition("desktop_observe", "observe", java.util.Map.of("type", "object")));
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancel) {
+                int n = stepCounter.incrementAndGet();
+                String payload = java.util.Base64.getEncoder().encodeToString(("frame-" + n).getBytes());
+                // Same text output every time, but different screenshot bytes.
+                return new Result(
+                        true, "screen-state", List.of(new ModelImage("frame-" + n + ".png", "image/png", payload)));
+            }
+        };
+        ModelProvider visualModel = new ModelProvider() {
+            public ModelInfo info() {
+                return INFO;
+            }
+
+            public void stream(ModelRequest request, Cancellation cancel, Consumer<String> text) {
+                throw new AssertionError("Use complete");
+            }
+
+            public ModelTurn complete(ModelRequest request, Cancellation cancel, Consumer<String> text) {
+                requests.add(request);
+                ModelTurn turn = request.step() <= 4
+                        ? new ModelTurn("", List.of(new ToolCall("obs-" + request.step(), "desktop_observe", "{}")))
+                        : answer();
+                if (!turn.text().isEmpty()) text.accept(turn.text());
+                return turn;
+            }
+        };
+        try (var engine = engine(visualModel, observer, 8, 32000)) {
+            Run run =
+                    settled(submit(engine, store.createSession("visual-window").id()));
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(run.detail()).isEmpty();
+            // 4 observe steps with identical call+text but distinct images must NOT trigger stalled repeat stop.
+            assertThat(requests).hasSize(5);
+            assertThat(requests).noneMatch(ModelRequest::finalAnswerOnly);
+
+            // On step 5 (after 4 visual tool steps), only the latest K=2 steps keep raw images.
+            var finalStepTools = requests.get(4).messages().stream()
+                    .filter(msg -> msg.role().equals("tool"))
+                    .toList();
+            assertThat(finalStepTools).hasSize(4);
+            assertThat(finalStepTools.get(0).images()).isEmpty();
+            assertThat(finalStepTools.get(0).content()).contains("较早步骤的截图已省略");
+            assertThat(finalStepTools.get(1).images()).isEmpty();
+            assertThat(finalStepTools.get(1).content()).contains("较早步骤的截图已省略");
+            assertThat(finalStepTools.get(2).images()).hasSize(1);
+            assertThat(finalStepTools.get(2).images().getFirst().data()).isNotEmpty();
+            assertThat(finalStepTools.get(3).images()).hasSize(1);
+            assertThat(finalStepTools.get(3).images().getFirst().data()).isNotEmpty();
+
+            // Persisted request snapshot strips raw image bytes on kept tool messages too.
+            var persistedFinal = store.modelRequests(run.id()).get(4).messages().stream()
+                    .filter(msg -> msg.role().equals("tool"))
+                    .toList();
+            assertThat(persistedFinal.get(2).images())
+                    .singleElement()
+                    .satisfies(img -> assertThat(img.data()).isEmpty());
+            assertThat(persistedFinal.get(3).images())
+                    .singleElement()
+                    .satisfies(img -> assertThat(img.data()).isEmpty());
+
+            // Completed conversation history carries zero raw images.
+            assertThat(store.conversation(run.id()))
+                    .allSatisfy(msg -> assertThat(msg.images()).isEmpty());
+        }
+    }
+
+    @Test
+    void identicalScreenshotsRepeatedThreeTimesStillTriggerStallGuard() {
+        String sameBytes = java.util.Base64.getEncoder().encodeToString("unchanged-frame".getBytes());
+        WorkspaceTools frozenObserver = new WorkspaceTools() {
+            public String workspace() {
+                return tools.workspace();
+            }
+
+            public List<ToolDefinition> definitions() {
+                return List.of(new ToolDefinition("desktop_observe", "observe", java.util.Map.of("type", "object")));
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancel) {
+                return new Result(true, "same", List.of(new ModelImage("same.png", "image/png", sameBytes)));
+            }
+        };
+        ModelProvider visualModel = new ModelProvider() {
+            public ModelInfo info() {
+                return INFO;
+            }
+
+            public void stream(ModelRequest request, Cancellation cancel, Consumer<String> text) {
+                throw new AssertionError("Use complete");
+            }
+
+            public ModelTurn complete(ModelRequest request, Cancellation cancel, Consumer<String> text) {
+                requests.add(request);
+                ModelTurn turn = request.finalAnswerOnly()
+                        ? answer()
+                        : new ModelTurn("", List.of(new ToolCall("obs-" + request.step(), "desktop_observe", "{}")));
+                if (!turn.text().isEmpty()) text.accept(turn.text());
+                return turn;
+            }
+        };
+        try (var engine = engine(visualModel, frozenObserver, 8, 32000)) {
+            Run run = settled(submit(engine, store.createSession("visual-stall").id()));
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(run.detail()).contains("重复的工具调用");
+            assertThat(requests).hasSize(4);
+            assertThat(requests.getLast().finalAnswerOnly()).isTrue();
+        }
     }
 }

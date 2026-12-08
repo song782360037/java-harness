@@ -97,6 +97,26 @@ export function toolLabel(tool: ToolExecution): ToolLabel {
     case 'read_plugin_resource': return { icon: 'puzzle', verb: '读取插件资源', target: text(args.id) }
     case 'ask_user_question': return { icon: 'chat', verb: '向你提问', target: text(args.question) }
     case 'delegate_task': return { icon: 'branch', verb: `委派 ${text(args.agent) || '子智能体'}`, target: text(args.description) }
+    case 'desktop_windows': return { icon: 'monitor', verb: '列出桌面窗口', target: '' }
+    case 'desktop_observe': return { icon: 'eye', verb: '观测桌面', target: text(args.app) || text(args.window_title) || text(args.windowTitle) || text(args.window_id) || text(args.windowId) || '当前窗口' }
+    case 'desktop_click': {
+      const token = text(args.element_token) || text(args.elementToken)
+      const x = args.logical_x ?? args.logicalX ?? args.x
+      const y = args.logical_y ?? args.logicalY ?? args.y
+      const coords = x !== undefined && y !== undefined ? `(${text(x)}, ${text(y)})` : ''
+      return { icon: 'monitor', verb: '点击桌面元素', target: token || coords || text(args.target) }
+    }
+    case 'desktop_type': return { icon: 'edit', verb: '输入桌面文本', target: text(args.element_token) || text(args.elementToken) || text(args.window_id) || text(args.windowId) || '' }
+    case 'desktop_key': {
+      const keys = Array.isArray(args.keys) ? args.keys.map(text).filter(Boolean).join(' + ') : text(args.keys) || text(args.key)
+      return { icon: 'terminal', verb: '发送快捷键', target: keys }
+    }
+    case 'desktop_scroll': return { icon: 'monitor', verb: args.drag ? '拖拽桌面' : '滚动桌面', target: text(args.window_id) || text(args.windowId) || '' }
+    case 'desktop_app': {
+      const action = text(args.action)
+      const target = text(args.app) || text(args.app_or_window_id) || text(args.appOrWindowId) || text(args.target)
+      return { icon: 'monitor', verb: action ? `桌面应用 ${action}` : '管理桌面应用', target }
+    }
     default: return { icon: 'puzzle', verb: '调用', target: tool.name, raw: true }
   }
 }

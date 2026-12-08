@@ -1,4 +1,5 @@
 import { computed, shallowRef } from 'vue'
+import type { DesktopControlBridge } from './desktopControl'
 import type { TaskActivity, TaskActivitySnapshot } from './taskActivityModel'
 
 import type { StartupAnimationStyle } from './preferences'
@@ -16,6 +17,7 @@ export type UpdateState = {
   targetVersion: string; releaseNotes: string; percent: number; lastChecked: string; error: string; restartRequired: boolean
 }
 export type DesktopBridge = {
+  desktopControl?: DesktopControlBridge
   getStartupBootstrap?(): StartupBootstrap | null
   getStartupAnimation?(): Promise<StartupAnimationConfig>
   setStartupAnimation?(patch: Partial<StartupAnimationConfig>): Promise<StartupAnimationConfig>

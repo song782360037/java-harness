@@ -17,5 +17,6 @@ import './styles/memories.css'
 import './styles/flows.css'
 import './styles/bots.css'
 import './styles/im.css'
+import './styles/desktop-control.css'
 
 createApp(App).mount('#app')

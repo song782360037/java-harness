@@ -13,6 +13,65 @@ const web = path.join(root, 'harness-web')
 const output = path.join(desktop, 'build', 'backend')
 const windows = process.platform === 'win32'
 
+export const REACTOR_MODULES = Object.freeze([
+  'harness-spi',
+  'harness-core',
+  'harness-adapters',
+  'harness-server',
+])
+
+const STALE_COMPILE_SUBDIRS = Object.freeze(['classes', 'maven-status', 'generated-sources'])
+
+/** 清理各 Maven 模块残留的编译产物，防止 IDE 增量编译器（如 JDT）写入的损坏 .class 被跳过重编译。 */
+export function cleanReactorClasses(repoRoot, modules = REACTOR_MODULES) {
+  const removed = []
+  for (const mod of modules) {
+    for (const subdir of STALE_COMPILE_SUBDIRS) {
+      const dir = path.join(repoRoot, mod, 'target', subdir)
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true })
+        removed.push(dir)
+      }
+    }
+  }
+  return removed
+}
+
+/** 构造桌面后端打包参数：带 clean 且容忍 Windows 上无关锁定目录，确保从干净源码重新编译打包。 */
+export function mavenPackageArgs() {
+  return ['-q', '-Pweb', '-pl', 'harness-server', '-am', '-DskipTests', '-Dmaven.clean.failOnError=false', 'clean', 'package']
+}
+
+/** 用临时目录原子替换目标目录；Windows 上目标被运行中进程占用时抛出明确提示且不破坏原目录。 */
+export function replaceDirectoryAtomically(stagingDir, targetDir, fsApi = fs) {
+  const backupDir = `${targetDir}.old`
+  fsApi.rmSync(backupDir, { recursive: true, force: true })
+  const existed = fsApi.existsSync(targetDir)
+  if (existed) {
+    try {
+      fsApi.renameSync(targetDir, backupDir)
+    } catch (error) {
+      if (error?.code === 'EPERM' || error?.code === 'EBUSY') {
+        const locked = new Error(`无法更新 ${targetDir}：文件正在被占用，请先完全退出运行中的 Java Harness 桌面端（包括系统托盘）后重试`)
+        locked.code = error.code
+        throw locked
+      }
+      throw error
+    }
+  }
+  try {
+    fsApi.renameSync(stagingDir, targetDir)
+  } catch (error) {
+    if (existed && fsApi.existsSync(backupDir) && !fsApi.existsSync(targetDir)) {
+      try { fsApi.renameSync(backupDir, targetDir) } catch { /* 保留备份目录便于排查。 */ }
+    }
+    throw error
+  }
+  if (existed) {
+    fsApi.rmSync(backupDir, { recursive: true, force: true })
+  }
+}
+
 /** jdeps 无法发现的运行期模块：TLS 椭圆曲线、平台证书库、PKCS#11、中文区域数据、字符集、ZIP 文件系统、DNS 解析与内置 HTTP 服务。 */
 export function extraModules(platform = process.platform) {
   return [
@@ -44,10 +103,12 @@ function main() {
   } else {
     if (!fs.existsSync(path.join(web, 'node_modules'))) run('npm', ['ci'], web)
     run('npm', ['run', 'build'], web)
+    cleanReactorClasses(root)
+    const mvnArgs = mavenPackageArgs()
     if (windows) {
-      run(path.join(root, 'mvnw.cmd'), ['-q', '-Pweb', '-pl', 'harness-server', '-am', '-DskipTests', 'package'], root)
+      run(path.join(root, 'mvnw.cmd'), mvnArgs, root)
     } else {
-      run('sh', ['./mvnw', '-q', '-Pweb', '-pl', 'harness-server', '-am', '-DskipTests', 'package'], root)
+      run('sh', ['./mvnw', ...mvnArgs], root)
     }
     const target = path.join(root, 'harness-server', 'target')
     const jarName = fs.existsSync(target)
@@ -57,18 +118,26 @@ function main() {
     sourceJar = path.join(target, jarName)
   }
 
-  fs.rmSync(output, { recursive: true, force: true })
-  fs.mkdirSync(output, { recursive: true })
-  const jar = path.join(output, 'harness-server.jar')
-  fs.copyFileSync(sourceJar, jar)
+  const staging = path.join(desktop, 'build', '.backend-staging')
+  fs.rmSync(staging, { recursive: true, force: true })
+  fs.mkdirSync(staging, { recursive: true })
+  try {
+    const jar = path.join(staging, 'harness-server.jar')
+    fs.copyFileSync(sourceJar, jar)
 
-  const modules = [...new Set([...dependencies(jar, tool), ...extraModules()])].sort()
-  console.log(`内置 JRE 模块（${process.platform}/${process.arch}）：${modules.join(',')}`)
-  run(tool('jlink'), [
-    '--add-modules', modules.join(','),
-    '--strip-debug', '--no-man-pages', '--no-header-files', '--compress=zip-6',
-    '--output', path.join(output, 'runtime'),
-  ], root)
+    const modules = [...new Set([...dependencies(jar, tool), ...extraModules()])].sort()
+    console.log(`内置 JRE 模块（${process.platform}/${process.arch}）：${modules.join(',')}`)
+    run(tool('jlink'), [
+      '--add-modules', modules.join(','),
+      '--strip-debug', '--no-man-pages', '--no-header-files', '--compress=zip-6',
+      '--output', path.join(staging, 'runtime'),
+    ], root)
+
+    replaceDirectoryAtomically(staging, output)
+  } catch (error) {
+    fs.rmSync(staging, { recursive: true, force: true })
+    fail(error instanceof Error ? error.message : String(error))
+  }
 
   writeIcons(path.join(desktop, 'build'))
 
