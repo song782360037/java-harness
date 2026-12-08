@@ -438,16 +438,16 @@ function submitPlaybook() {
     aria-label="Bot 详情面板"
   >
     <div class="bot-detail-drawer-bar">
-      <strong class="bot-detail-drawer-title">{{ thread.card.bot.name }} · 工牌与详情</strong>
+      <strong class="bot-detail-drawer-title">{{ thread.card.bot.name }} · 伙伴名片与详情</strong>
       <div class="bot-detail-drawer-actions">
         <button
           type="button"
           class="bot-badge-fold-btn"
           :aria-expanded="!badgeCollapsed"
-          :title="badgeCollapsed ? '展开工牌与工位' : '收起工牌以留出更多内容空间'"
+          :title="badgeCollapsed ? '展开名片' : '收起名片'"
           @click="toggleBadgeCollapsed"
         >
-          {{ badgeCollapsed ? '展开工牌' : '收起工牌' }}
+          {{ badgeCollapsed ? '展开名片' : '收起名片' }}
         </button>
         <button type="button" class="icon-button" aria-label="关闭详情面板" @click="emit('close')">
           <UiIcon name="close" :size="15" />

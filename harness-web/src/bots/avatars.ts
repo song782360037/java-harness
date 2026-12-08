@@ -635,7 +635,97 @@ export const BOT_AVATARS: BotAvatarSpec[] = [
   },
 ]
 
+export type FigurineId =
+  | 'orb'
+  | 'cube'
+  | 'cat'
+  | 'fox'
+  | 'rocket'
+  | 'owl'
+  | 'bear'
+  | 'shiba'
+  | 'panda'
+  | 'bunny'
+  | 'cloud'
+  | 'duck'
+
+export interface BotAvatarArt {
+  figurineId: FigurineId
+  openUrl: string
+  blinkUrl: string
+  backdrop: string
+  aura: string
+  tagline: string
+}
+
+const FIGURINE_META: Record<FigurineId, { backdrop: string; aura: string; tagline: string }> = {
+  orb: { backdrop: '#F0FAF4', aura: 'rgba(63, 184, 133, 0.36)', tagline: '薄荷星灵' },
+  cube: { backdrop: '#EFF6FF', aura: 'rgba(96, 165, 250, 0.36)', tagline: '冰蓝耳机机' },
+  cat: { backdrop: '#FFF4F0', aura: 'rgba(251, 146, 136, 0.36)', tagline: '蜜桃布灵猫' },
+  fox: { backdrop: '#FFF7ED', aura: 'rgba(245, 158, 11, 0.34)', tagline: '琥珀侦探狐' },
+  rocket: { backdrop: '#F5F2FF', aura: 'rgba(167, 139, 250, 0.36)', tagline: '紫星宇航灵' },
+  owl: { backdrop: '#EFFAF8', aura: 'rgba(45, 212, 191, 0.34)', tagline: '书卷猫头鹰' },
+  bear: { backdrop: '#FBF6EE', aura: 'rgba(217, 152, 92, 0.34)', tagline: '焦糖拿铁熊' },
+  shiba: { backdrop: '#FFFBEB', aura: 'rgba(245, 184, 65, 0.36)', tagline: '元气小柴犬' },
+  panda: { backdrop: '#F3FAF6', aura: 'rgba(74, 222, 128, 0.34)', tagline: '发芽糯米熊' },
+  bunny: { backdrop: '#FFF2F7', aura: 'rgba(244, 114, 182, 0.34)', tagline: '草莓垂耳兔' },
+  cloud: { backdrop: '#F0F9FF', aura: 'rgba(56, 189, 248, 0.34)', tagline: '星光云朵宝' },
+  duck: { backdrop: '#FEFCE8', aura: 'rgba(250, 204, 21, 0.36)', tagline: '柠檬小黄鸭' },
+}
+
+export const FEATURED_FIGURINE_IDS: FigurineId[] = [
+  'orb',
+  'cube',
+  'cat',
+  'fox',
+  'rocket',
+  'owl',
+  'bear',
+  'shiba',
+  'panda',
+  'bunny',
+  'cloud',
+  'duck',
+]
+
+const SHAPE_TO_FIGURINE: Record<BotShape, FigurineId> = {
+  orb: 'orb',
+  clockwork: 'orb',
+  cube: 'cube',
+  radar: 'cube',
+  visor: 'rocket',
+  astro: 'rocket',
+  rocket: 'rocket',
+  fox: 'fox',
+  prism: 'fox',
+  cat: 'cat',
+  owl: 'owl',
+  hex: 'owl',
+  wizard: 'owl',
+  bear: 'bear',
+  coffee: 'bear',
+  chef: 'bear',
+  bunny: 'bunny',
+  shiba: 'shiba',
+  dino: 'shiba',
+  panda: 'panda',
+  leaf: 'panda',
+  clover: 'panda',
+  frog: 'panda',
+  cloud: 'cloud',
+  star: 'cloud',
+  ghost: 'cloud',
+  pill: 'cloud',
+  octopus: 'cloud',
+  duck: 'duck',
+  penguin: 'duck',
+}
+
 const AVATAR_MAP = new Map<string, BotAvatarSpec>(BOT_AVATARS.map(spec => [spec.id, spec]))
+
+export const FEATURED_BOT_AVATARS: BotAvatarSpec[] = FEATURED_FIGURINE_IDS
+  .map(id => AVATAR_MAP.get(id))
+  .filter((spec): spec is BotAvatarSpec => !!spec)
 
 export const BOT_SHAPES: BotShape[] = BOT_AVATARS.map(spec => spec.id)
 
@@ -656,6 +746,20 @@ export const BOT_COLORS = [
 
 export function getBotAvatar(shape: string): BotAvatarSpec {
   return AVATAR_MAP.get(shape) || BOT_AVATARS[0]
+}
+
+export function getBotAvatarArt(shape: string): BotAvatarArt {
+  const spec = getBotAvatar(shape)
+  const figurineId = SHAPE_TO_FIGURINE[spec.id] || 'orb'
+  const meta = FIGURINE_META[figurineId]
+  return {
+    figurineId,
+    openUrl: `/bot-avatars/${figurineId}.jpg`,
+    blinkUrl: `/bot-avatars/${figurineId}-blink.jpg`,
+    backdrop: meta.backdrop,
+    aura: meta.aura,
+    tagline: meta.tagline,
+  }
 }
 
 export function renderBotAvatarInner(shape: string, color: string): string {

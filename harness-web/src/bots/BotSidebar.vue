@@ -213,13 +213,23 @@ function clearFilters() {
   statusFilter.value = 'ALL'
 }
 
+function cleanPreviewText(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\(bot:[^)]+\)/g, '@$1')
+    .replace(/\[([^\]]+)\]\((?:app|flow|skill|file):[^)]+\)/g, '$1')
+    .replace(/[*_`#>]/g, '')
+    .replace(/^\s*[-•]\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 function rowSubtitle(card: BotCard): string {
   if (card.pendingApprovalCount > 0) return `等待审批 ${card.pendingApprovalCount} 条命令`
   if (card.status === 'FAILED') return card.failedReason || '任务失败'
   if (card.status === 'WORKING') return card.activeTasks[0]?.statusText || card.activeTasks[0]?.title || '后台干活中…'
   if (card.status === 'REPLYING') return '正在回复…'
   if (card.status === 'QUEUED') return `${card.queuedCount} 条消息排队中`
-  return card.preview || card.bot.roleSummary || '随时待命'
+  return cleanPreviewText(card.preview) || card.bot.roleSummary || '随时待命'
 }
 </script>
 
@@ -345,8 +355,9 @@ function rowSubtitle(card: BotCard): string {
             :color="card.bot.color"
             :avatar-url="card.avatarUrl"
             :outfit-json="card.bot.outfitJson"
-            :size="34"
+            :size="38"
             :status="card.status"
+            :tier="card.experience.tier"
             :progress="card.experience.progress"
             show-ring
           />
@@ -429,8 +440,9 @@ function rowSubtitle(card: BotCard): string {
               :color="card.bot.color"
               :avatar-url="card.avatarUrl"
               :outfit-json="card.bot.outfitJson"
-              :size="34"
+              :size="38"
               :status="card.status"
+              :tier="card.experience.tier"
               :progress="card.experience.progress"
               show-ring
             />
@@ -500,8 +512,9 @@ function rowSubtitle(card: BotCard): string {
             :color="card.bot.color"
             :avatar-url="card.avatarUrl"
             :outfit-json="card.bot.outfitJson"
-            :size="34"
+            :size="38"
             :status="card.status"
+            :tier="card.experience.tier"
             :progress="card.experience.progress"
             show-ring
           />

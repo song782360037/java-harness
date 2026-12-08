@@ -43,9 +43,12 @@ const prevLevel = computed(() => Math.max(1, props.newLevel - 1))
       :color="card.bot.color"
       :avatar-url="card.avatarUrl"
       :outfit-json="card.bot.outfitJson"
-      :size="54"
+      :size="62"
+      :tier="card.experience.tier"
       :progress="1"
       show-ring
+      bling
+      force-happy
     />
     <div class="levelup-kicker">LEVEL UP</div>
     <div class="levelup-nums">

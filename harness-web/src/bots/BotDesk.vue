@@ -3,9 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { resolvedColorScheme } from '../theme'
 import {
   deskIdleActivity,
-  parseOutfitJson,
-  renderBotAvatarInner,
-  renderOutfitOverlays,
+  getBotAvatarArt,
   type BotCard,
   type DeskIdleActivity,
 } from './api'
@@ -52,9 +50,11 @@ const tierRank = computed(() => {
 })
 const totalAbilities = computed(() => props.playbookCount + (props.skillCount ?? 0))
 const avatarClipId = computed(() => `desk-avatar-clip-${props.card.bot.id.replace(/[^a-zA-Z0-9_-]/g, '')}`)
-const avatarMarkup = computed(() => {
-  const outfit = parseOutfitJson(props.card.bot.outfitJson)
-  return renderBotAvatarInner(props.card.bot.shape, props.card.bot.color) + renderOutfitOverlays(props.card.bot.shape, outfit)
+const figurineArt = computed(() => getBotAvatarArt(props.card.bot.shape))
+const deskPhotoHref = computed(() => {
+  if (props.card.avatarUrl) return props.card.avatarUrl
+  const happyOrNap = poked.value || (!isBusy.value && idleMode.value === 'nap')
+  return happyOrNap ? figurineArt.value.blinkUrl : figurineArt.value.openUrl
 })
 const hour = computed(() => new Date(now.value).getHours())
 const isDark = computed(() => resolvedColorScheme.value === 'dark')
@@ -304,10 +304,10 @@ onUnmounted(() => {
         @click="pokeBot"
       >
         <title>点击戳一戳 {{ card.bot.name }}（连戳 5 下有彩蛋）</title>
-        <g v-if="card.avatarUrl">
-          <circle cx="130" cy="132" r="18.5" :fill="card.bot.color" fill-opacity="0.22" :stroke="card.bot.color" stroke-width="1.5" />
+        <g>
+          <circle cx="130" cy="132" r="19" :fill="card.bot.color" fill-opacity="0.2" :stroke="card.bot.color" stroke-width="1.5" />
           <image
-            :href="card.avatarUrl"
+            :href="deskPhotoHref"
             x="113"
             y="115"
             width="34"
@@ -316,7 +316,6 @@ onUnmounted(() => {
             :clip-path="`url(#${avatarClipId})`"
           />
         </g>
-        <g v-else transform="translate(106, 108) scale(1.0)" v-html="avatarMarkup" />
         <path v-if="isBusy || poked" d="M111 131a19 19 0 0 1 38 0" fill="none" stroke="#1b221e" stroke-width="3" />
         <rect v-if="isBusy || poked" x="108" y="128" width="5" height="9" rx="2" fill="#1b221e" />
         <rect v-if="isBusy || poked" x="147" y="128" width="5" height="9" rx="2" fill="#1b221e" />

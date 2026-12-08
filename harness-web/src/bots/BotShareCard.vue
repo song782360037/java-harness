@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import UiIcon from '../UiIcon.vue'
 import BotLookAvatar from './BotLookAvatar.vue'
 import {
+  getBotAvatarArt,
   parseOutfitJson,
   renderBotAvatarInner,
   renderBotMarkdownContent,
@@ -50,14 +51,15 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
 }
 
 async function loadAvatarImage(): Promise<{ img: HTMLImageElement; isPhoto: boolean } | null> {
-  if (props.card.avatarUrl) {
+  const photoSrc = props.card.avatarUrl || getBotAvatarArt(props.card.bot.shape).openUrl
+  if (photoSrc) {
     try {
       const img = new Image()
       img.crossOrigin = 'anonymous'
       await new Promise<void>((resolve, reject) => {
         img.onload = () => resolve()
         img.onerror = () => reject(new Error('photo avatar load failed'))
-        img.src = props.card.avatarUrl
+        img.src = photoSrc
       })
       return { img, isPhoto: true }
     } catch { /* fall back to vector avatar */ }

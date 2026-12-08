@@ -100,7 +100,25 @@ const lightbox = ref<{ url: string; name: string } | null>(null)
 const confirmingDeleteSeqs = ref<number[] | null>(null)
 const autoScroll = ref(true)
 const nowMs = ref(Date.now())
+const welcomePokeLine = ref('')
+let welcomePokeIdx = 0
+let welcomePokeTimer: number | undefined
 let tickTimer: number | undefined
+
+const WELCOME_POKE_LINES = [
+  '收到！随时为你待命 ✨',
+  '布灵布灵～今天也很有干劲！',
+  '别戳啦，脸会变更圆的～',
+  '有活直接交给我吧 ✦',
+]
+
+function onWelcomePoke() {
+  welcomePokeLine.value = WELCOME_POKE_LINES[welcomePokeIdx++ % WELCOME_POKE_LINES.length]
+  clearTimeout(welcomePokeTimer)
+  welcomePokeTimer = window.setTimeout(() => {
+    welcomePokeLine.value = ''
+  }, 1900)
+}
 
 // In-chat history search
 const searchOpen = ref(false)
@@ -599,6 +617,7 @@ onUnmounted(() => {
   clearInterval(tickTimer)
   clearTimeout(searchTimer)
   clearTimeout(highlightTimer)
+  clearTimeout(welcomePokeTimer)
   window.removeEventListener('keydown', onPaneKeydown)
 })
 </script>
@@ -637,14 +656,22 @@ onUnmounted(() => {
         >
           ← 返回 @{{ backJump.botName }}
         </button>
-        <template v-if="currentCard">
+        <button
+          v-if="currentCard"
+          type="button"
+          class="bot-header-ident-pill"
+          :class="{ active: detailOpen }"
+          title="点击滑出伙伴名片与工作台详情"
+          @click="emit('toggleDetail')"
+        >
           <BotLookAvatar
             :shape="currentCard.bot.shape"
             :color="currentCard.bot.color"
             :avatar-url="currentCard.avatarUrl"
             :outfit-json="currentCard.bot.outfitJson"
-            :size="28"
+            :size="30"
             :status="currentCard.status"
+            :tier="currentCard.experience.tier"
             :progress="currentCard.experience.progress"
             show-ring
           />
@@ -652,7 +679,7 @@ onUnmounted(() => {
             <strong class="bot-chat-name">{{ currentCard.bot.name }}</strong>
             <span class="bot-chat-role">{{ currentCard.bot.roleSummary || '随时待命' }}</span>
           </div>
-        </template>
+        </button>
       </div>
       <DynamicIsland
         :card="currentCard"
@@ -745,15 +772,25 @@ onUnmounted(() => {
       </div>
       <template v-else>
         <div v-if="!thread.entries.length && !thread.streaming" class="bot-welcome">
-          <BotLookAvatar
-            :shape="thread.card.bot.shape"
-            :color="thread.card.bot.color"
-            :avatar-url="thread.card.avatarUrl"
-            :outfit-json="thread.card.bot.outfitJson"
-            :size="60"
-            :progress="thread.card.experience.progress"
-            show-ring
-          />
+          <div class="bot-welcome-stage">
+            <Transition name="ui-pop">
+              <div v-if="welcomePokeLine" class="bot-welcome-toast" role="status">{{ welcomePokeLine }}</div>
+            </Transition>
+            <BotLookAvatar
+              :shape="thread.card.bot.shape"
+              :color="thread.card.bot.color"
+              :avatar-url="thread.card.avatarUrl"
+              :outfit-json="thread.card.bot.outfitJson"
+              :size="90"
+              :status="thread.card.status"
+              :tier="thread.card.experience.tier"
+              :progress="thread.card.experience.progress"
+              show-ring
+              interactive
+              bling
+              @poke="onWelcomePoke"
+            />
+          </div>
           <h3>你好，我是 {{ thread.card.bot.name }}</h3>
           <p class="bot-welcome-sub">{{ thread.card.bot.roleSummary || '随时把事情交给我，需要动手的活我会交给后台任务去做。' }}</p>
           <div class="bot-starter-grid">
@@ -854,7 +891,9 @@ onUnmounted(() => {
                 :color="thread.card.bot.color"
                 :avatar-url="thread.card.avatarUrl"
                 :outfit-json="thread.card.bot.outfitJson"
-                :size="30"
+                :size="34"
+                :tier="thread.card.experience.tier"
+                interactive
               />
               <div class="bot-assistant-body is-skill-offer">
                 <BotSkillOfferCard
@@ -875,7 +914,9 @@ onUnmounted(() => {
                 :color="thread.card.bot.color"
                 :avatar-url="thread.card.avatarUrl"
                 :outfit-json="thread.card.bot.outfitJson"
-                :size="30"
+                :size="34"
+                :tier="thread.card.experience.tier"
+                interactive
               />
               <div class="bot-assistant-col">
                 <div class="bot-assistant-body" :class="{ 'is-task-result': entry.kind === 'TASK_RESULT' }">
@@ -947,8 +988,10 @@ onUnmounted(() => {
               :color="thread.card.bot.color"
               :avatar-url="thread.card.avatarUrl"
               :outfit-json="thread.card.bot.outfitJson"
-              :size="30"
+              :size="34"
+              :tier="thread.card.experience.tier"
               status="REPLYING"
+              bling
             />
             <div class="bot-assistant-body is-streaming">
               <div class="bot-assistant-head">
@@ -1132,7 +1175,7 @@ onUnmounted(() => {
           ref="inputRef"
           v-model="draft"
           rows="1"
-          :placeholder="isReplying ? '正在回复中，输入内容即可排队发送；清空输入框可点击停止…' : '给 Bot 发消息，支持粘贴/拖入图片和文件，输入 @ 提及成员（Enter 发送，Shift+Enter 换行）'"
+          :placeholder="isReplying ? '正在回复中，输入内容即可排队发送…' : '给 Bot 发消息，输入 @ 提及伙伴，支持粘贴或拖入图片和文件…'"
           @input="syncComposerHeight"
           @keydown="onKeydown"
           @paste="onPaste"

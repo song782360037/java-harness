@@ -225,3 +225,78 @@ export function renderOutfitOverlays(shape: string, outfit: OutfitId[]): string 
   const sorted = [...outfit].sort((a, b) => (order[PIECE_MAP.get(a)?.slot || 'head'] - order[PIECE_MAP.get(b)?.slot || 'head']))
   return sorted.map(id => renderPiece(id, anchors)).join('')
 }
+
+/**
+ * 为 3D 盲盒生图头像与自定义图片提供独立的头顶悬浮光效装饰（皇冠 / 光环 / 派对帽）。
+ * 渲染在圆形头像外缘上方，不遮挡角色五官且自带微浮光影。
+ */
+export function renderFloatingHeadOutfit(outfit: OutfitId[]): string {
+  const headId = wornInSlot(outfit, 'head')
+  if (!headId) return ''
+  switch (headId) {
+    case 'halo':
+      return `<svg viewBox="0 0 56 20" aria-hidden="true">`
+        + `<ellipse cx="28" cy="10" rx="20" ry="5.2" fill="none" stroke="#fde047" stroke-width="4.2"/>`
+        + `<ellipse cx="28" cy="10" rx="20" ry="5.2" fill="none" stroke="#ffffff" stroke-opacity="0.88" stroke-width="1.5"/>`
+        + `</svg>`
+    case 'partyHat':
+      return `<svg viewBox="0 0 44 28" aria-hidden="true">`
+        + `<polygon points="22,3 10,24 34,24" fill="#fb7185" stroke="#be123c" stroke-width="1.4" stroke-linejoin="round"/>`
+        + `<path d="M14 17 H30 M17 11 H27" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>`
+        + `<circle cx="22" cy="3.5" r="3" fill="#fde047"/>`
+        + `</svg>`
+    case 'bronzeCrown':
+      return `<svg viewBox="0 0 48 26" aria-hidden="true">`
+        + `<path d="M8 22 L5 8 L16 14 L24 4 L32 14 L43 8 L40 22 Z" fill="#f59e0b" stroke="#92400e" stroke-width="1.5" stroke-linejoin="round"/>`
+        + `<rect x="8" y="20" width="32" height="3.5" rx="1.6" fill="#92400e"/>`
+        + `<circle cx="24" cy="14" r="2.6" fill="#fef3c7"/>`
+        + `<circle cx="14" cy="16" r="1.9" fill="#fde68a"/>`
+        + `<circle cx="34" cy="16" r="1.9" fill="#fde68a"/>`
+        + `</svg>`
+    case 'silverCrown':
+      return `<svg viewBox="0 0 48 26" aria-hidden="true">`
+        + `<path d="M8 22 L5 8 L16 14 L24 4 L32 14 L43 8 L40 22 Z" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round"/>`
+        + `<rect x="8" y="20" width="32" height="3.5" rx="1.6" fill="#64748b"/>`
+        + `<circle cx="24" cy="14" r="2.6" fill="#38bdf8"/>`
+        + `<circle cx="14" cy="16" r="1.9" fill="#93c5fd"/>`
+        + `<circle cx="34" cy="16" r="1.9" fill="#93c5fd"/>`
+        + `</svg>`
+    case 'goldCrown':
+      return `<svg viewBox="0 0 48 26" aria-hidden="true">`
+        + `<path d="M8 22 L5 8 L16 14 L24 4 L32 14 L43 8 L40 22 Z" fill="#fbbf24" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round"/>`
+        + `<rect x="8" y="20" width="32" height="3.5" rx="1.6" fill="#b45309"/>`
+        + `<circle cx="24" cy="14" r="2.7" fill="#38bdf8"/>`
+        + `<circle cx="14" cy="16" r="2" fill="#fb7185"/>`
+        + `<circle cx="34" cy="16" r="2" fill="#34d399"/>`
+        + `</svg>`
+    case 'rainbowCrown':
+      return `<svg viewBox="0 0 50 28" aria-hidden="true">`
+        + `<path d="M8 23 L5 8 L17 15 L25 3 L33 15 L45 8 L42 23 Z" fill="#fb7185" stroke="#be123c" stroke-width="1.4" stroke-linejoin="round"/>`
+        + `<path d="M16 23 L17 15 L25 3 L33 15 L34 23 Z" fill="#fbbf24"/>`
+        + `<path d="M25 23 L25 3 L33 15 L45 8 L42 23 Z" fill="#38bdf8" fill-opacity="0.86"/>`
+        + `<rect x="8" y="21" width="34" height="3.6" rx="1.6" fill="#7c3aed"/>`
+        + `<circle cx="25" cy="14" r="2.8" fill="#ffffff"/>`
+        + `<circle cx="14" cy="17" r="2" fill="#fde047"/>`
+        + `<circle cx="36" cy="17" r="2" fill="#34d399"/>`
+        + `</svg>`
+    default:
+      return ''
+  }
+}
+
+export function floatingOutfitCharms(outfit: OutfitId[]): { id: OutfitId; label: string; glyph: string }[] {
+  const result: { id: OutfitId; label: string; glyph: string }[] = []
+  for (const id of outfit) {
+    const piece = PIECE_MAP.get(id)
+    if (!piece || piece.slot === 'head') continue
+    const glyph =
+      id === 'sunglasses' ? '🕶' :
+      id === 'roundGlasses' ? '👓' :
+      id === 'monocle' ? '🧐' :
+      id === 'bowTie' ? '🎀' :
+      id === 'tie' ? '👔' :
+      '🏅'
+    result.push({ id, label: piece.label, glyph })
+  }
+  return result
+}

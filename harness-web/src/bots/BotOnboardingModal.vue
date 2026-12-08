@@ -123,7 +123,7 @@ function skipAll() {
 
       <section v-if="step === 1" class="bot-onboard-body">
         <div class="bot-onboard-hero">
-          <BotLookAvatar shape="cube" color="#276649" :size="48" :progress="0.35" show-ring />
+          <BotLookAvatar shape="orb" color="#276649" :size="58" :progress="0.55" show-ring interactive bling />
           <div>
             <h2 id="bot-onboard-title">欢迎来到桌面 Bot 工作台</h2>
             <p>这里不是普通单线聊天框，而是一支常驻桌面的数字小团队：有总管帮你派活，也有各司其职的专职助手。</p>

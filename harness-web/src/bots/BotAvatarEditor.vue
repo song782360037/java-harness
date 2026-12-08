@@ -281,10 +281,12 @@ onUnmounted(() => {
         :color="card.bot.color"
         :avatar-url="card.avatarUrl"
         :outfit="currentOutfit"
-        :size="56"
+        :size="64"
         :status="card.status"
+        :tier="card.experience.tier"
         :progress="card.experience.progress"
         show-ring
+        bling
       />
       <span class="bot-avatar-edit-veil" aria-hidden="true">
         <UiIcon name="edit" :size="15" />
@@ -362,14 +364,14 @@ onUnmounted(() => {
             class="bot-ghost-btn is-danger"
             @click="emit('deleteAvatar'); closePopover()"
           >
-            移除图片，恢复矢量形象
+            移除图片，恢复 3D 盲盒形象
           </button>
         </template>
       </div>
 
       <!-- Outfit tab -->
       <div v-else class="bot-avatar-tab-body bot-outfit-panel">
-        <p v-if="card.avatarUrl" class="bot-outfit-note">提示：当前使用上传头像，装扮会在切换回矢量形象时呈现。</p>
+        <p class="bot-outfit-note">头饰会作为悬浮发光装饰佩在头像上方，搭配 3D 盲盒和自定义照片都生效。</p>
         <section v-for="slot in OUTFIT_SLOTS" :key="slot.id" class="bot-outfit-slot">
           <div class="bot-outfit-slot-head">
             <span>{{ slot.label }}</span>
@@ -400,7 +402,8 @@ onUnmounted(() => {
                 :shape="card.bot.shape"
                 :color="card.bot.color"
                 :outfit="[piece.id]"
-                :size="34"
+                :size="38"
+                static-preview
               />
               <span
                 v-if="!currentOutfit.includes(piece.id) && !isOutfitUnlocked(piece.id, level, isMain)"

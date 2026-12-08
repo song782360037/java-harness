@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -26,16 +28,20 @@ import {
   BOT_AVATAR_CATEGORIES,
   BOT_COLORS,
   BOT_SHAPES,
+  FEATURED_BOT_AVATARS,
   buildBotAvatarSvg,
   getBotAvatar,
+  getBotAvatarArt,
 } from '../src/bots/avatars.ts'
 import { taskSourceLabel } from '../src/taskActivityModel.ts'
 import { encodeQr, qrSvgData } from '../src/bots/qr.ts'
 import {
   OUTFIT_PIECES,
   OUTFIT_SLOTS,
+  floatingOutfitCharms,
   isOutfitUnlocked,
   parseOutfitJson,
+  renderFloatingHeadOutfit,
   renderOutfitOverlays,
   toggleOutfitPiece,
   unlockedAtLevel,
@@ -224,4 +230,23 @@ test('P0-P2 helpers map mini-app icons, parse skill links, and compute time divi
     true,
   )
   assert.ok(formatTimeDivider(base).includes(':'))
+})
+
+test('3D blind-box avatar pack covers all 30 shapes with open and blink frames on disk plus floating outfits', () => {
+  assert.equal(FEATURED_BOT_AVATARS.length, 12)
+  const publicDir = fileURLToPath(new URL('../public', import.meta.url))
+  const seenFigurines = new Set()
+  for (const shape of BOT_SHAPES) {
+    const art = getBotAvatarArt(shape)
+    seenFigurines.add(art.figurineId)
+    assert.ok(art.openUrl.startsWith('/bot-avatars/') && art.openUrl.endsWith('.jpg'))
+    assert.ok(art.blinkUrl.startsWith('/bot-avatars/') && art.blinkUrl.endsWith('-blink.jpg'))
+    assert.ok(existsSync(`${publicDir}${art.openUrl}`), `missing ${art.openUrl}`)
+    assert.ok(existsSync(`${publicDir}${art.blinkUrl}`), `missing ${art.blinkUrl}`)
+  }
+  assert.equal(seenFigurines.size, 12)
+  assert.equal(renderFloatingHeadOutfit([]), '')
+  assert.ok(renderFloatingHeadOutfit(['halo']).includes('<svg '))
+  assert.ok(renderFloatingHeadOutfit(['goldCrown']).includes('<svg '))
+  assert.equal(floatingOutfitCharms(['halo', 'sunglasses', 'bowTie']).length, 2)
 })

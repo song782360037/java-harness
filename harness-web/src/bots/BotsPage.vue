@@ -57,9 +57,9 @@ const selectedBotId = ref('')
 const thread = ref<BotThreadSnapshot | null>(null)
 const detailDrawerQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 1159px)') : null
 const compactRosterQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 899px)') : null
-const detailDrawerMode = ref(detailDrawerQuery ? detailDrawerQuery.matches : false)
+const detailDrawerMode = ref(true)
 const compactRosterMode = ref(compactRosterQuery ? compactRosterQuery.matches : false)
-const detailOpen = ref(!detailDrawerMode.value)
+const detailOpen = ref(false)
 const rosterDrawerOpen = ref(false)
 const showGuideModal = ref(false)
 const onboardingBusy = ref(false)
@@ -70,9 +70,8 @@ const mainBotName = computed(() => workspace.value?.bots.find(b => b.bot.main)?.
 
 function syncLayoutQueries() {
   if (detailDrawerQuery) {
-    const narrow = detailDrawerQuery.matches
-    if (narrow && !detailDrawerMode.value) detailOpen.value = false
-    detailDrawerMode.value = narrow
+    // 极简双栏布局：右侧详情统一作为浮层玻璃抽屉按需滑出，保持主对话舞台清爽留白
+    detailDrawerMode.value = true
   }
   if (compactRosterQuery) {
     const compact = compactRosterQuery.matches
@@ -104,8 +103,8 @@ function loadStoredWidth(key: string, fallback: number, min: number, max: number
   const n = Number(window.localStorage.getItem(key))
   return Number.isFinite(n) && n >= min && n <= max ? n : fallback
 }
-const sidebarWidth = ref(loadStoredWidth(SIDEBAR_W_KEY, 256, 210, 360))
-const detailWidth = ref(loadStoredWidth(DETAIL_W_KEY, 336, 280, 460))
+const sidebarWidth = ref(loadStoredWidth(SIDEBAR_W_KEY, 244, 210, 340))
+const detailWidth = ref(loadStoredWidth(DETAIL_W_KEY, 348, 300, 440))
 const dockAppWidth = ref(loadStoredWidth(DOCK_APP_W_KEY, 440, 340, 680))
 const resizingPane = ref<'sidebar' | 'detail' | 'dockApp' | null>(null)
 let resizeStart = { x: 0, width: 0 }
@@ -232,8 +231,9 @@ function onBotsEscape(event: KeyboardEvent) {
 const dockedApps = computed(() =>
   openMiniApps.value.filter(item => item.minimized && !item.closed).map(item => ({ app: item.bundle.app, hot: item.hot })),
 )
+const canDockMiniApp = computed(() => !compactRosterMode.value)
 const dockedSideApp = computed(() =>
-  !detailDrawerMode.value
+  canDockMiniApp.value
     ? (openMiniApps.value.find(item => item.docked && !item.minimized && !item.closed) || null)
     : null,
 )
@@ -1191,7 +1191,7 @@ onUnmounted(() => {
 
       <Transition name="ui-fade">
         <div
-          v-if="detailDrawerMode && detailOpen"
+          v-if="detailOpen && !dockedSideApp"
           class="bot-drawer-scrim"
           @click="detailOpen = false"
         ></div>
@@ -1217,7 +1217,7 @@ onUnmounted(() => {
         :bundle="dockedSideApp.bundle"
         :minimized="false"
         :docked="true"
-        :can-dock="!detailDrawerMode"
+        :can-dock="canDockMiniApp"
         :dock-width="dockAppWidth"
         :is-editing="(workspace?.bots.find(b => b.bot.id === dockedSideApp!.bundle.app.botId)?.activeTaskCount ?? 0) > 0"
         :bot-name="workspace?.bots.find(b => b.bot.id === dockedSideApp!.bundle.app.botId)?.bot.name"
@@ -1230,60 +1230,46 @@ onUnmounted(() => {
         @version-restored="refreshMiniAppBundle"
         @delete-app="deleteMiniApp"
       />
-      <div
-        v-if="detailOpen && !detailDrawerMode && !dockedSideApp"
-        class="bot-col-resizer"
-        :class="{ 'is-active': resizingPane === 'detail' }"
-        role="separator"
-        tabindex="0"
-        aria-orientation="vertical"
-        aria-label="调整右侧详情栏宽度"
-        title="拖动或按方向键调整详情栏宽度"
-        @pointerdown="startPaneResize('detail', $event)"
-        @pointermove="onPaneResizeMove"
-        @pointerup="endPaneResize"
-        @pointercancel="endPaneResize"
-        @keydown="onResizerKeydown('detail', $event)"
-      ></div>
-      <BotDetailPanel
-        v-if="detailOpen && !dockedSideApp"
-        ref="detailPanelRef"
-        :class="{ 'is-drawer': detailDrawerMode }"
-        :drawer-mode="detailDrawerMode"
-        :width="detailDrawerMode ? undefined : detailWidth"
-        :thread="thread"
-        :all-bots="workspace?.bots || []"
-        :workspaces="workspaces"
-        :profiles="profiles"
-        :skills="skills"
-        :external-agents="externalAgents"
-        @close="detailOpen = false"
-        @update-bot="updateBot"
-        @upload-avatar="uploadBotAvatar"
-        @delete-avatar="deleteBotAvatar"
-        @archive-bot="archiveBot"
-        @open-task="inspectTask"
-        @cancel-task="cancelTask"
-        @save-playbook="savePlaybook"
-        @delete-playbook="deletePlaybook"
-        @import-skill="importSkill"
-        @skills-changed="refreshLive()"
-        @view-offer-skill-files="openOfferSkillFiles"
-        @view-installed-skill-files="openInstalledSkillFiles"
-        @remove-bot-skills="removeBotSkills"
-        @save-routine="saveRoutine"
-        @toggle-routine="toggleRoutine"
-        @run-routine="runRoutine"
-        @delete-routine="deleteRoutine"
-        @preview-file="previewFile"
-        @open-app="openMiniApp"
-        @delete-app="deleteMiniApp"
-        @add-fact="addFact"
-        @delete-fact="deleteFact"
-        @approve-command="approveCommand"
-        @reject-command="rejectCommand"
-        @open-session="emit('openSession', $event)"
-      />
+      <Transition name="bot-drawer">
+        <BotDetailPanel
+          v-if="detailOpen && !dockedSideApp"
+          ref="detailPanelRef"
+          class="is-drawer"
+          :drawer-mode="true"
+          :thread="thread"
+          :all-bots="workspace?.bots || []"
+          :workspaces="workspaces"
+          :profiles="profiles"
+          :skills="skills"
+          :external-agents="externalAgents"
+          @close="detailOpen = false"
+          @update-bot="updateBot"
+          @upload-avatar="uploadBotAvatar"
+          @delete-avatar="deleteBotAvatar"
+          @archive-bot="archiveBot"
+          @open-task="inspectTask"
+          @cancel-task="cancelTask"
+          @save-playbook="savePlaybook"
+          @delete-playbook="deletePlaybook"
+          @import-skill="importSkill"
+          @skills-changed="refreshLive()"
+          @view-offer-skill-files="openOfferSkillFiles"
+          @view-installed-skill-files="openInstalledSkillFiles"
+          @remove-bot-skills="removeBotSkills"
+          @save-routine="saveRoutine"
+          @toggle-routine="toggleRoutine"
+          @run-routine="runRoutine"
+          @delete-routine="deleteRoutine"
+          @preview-file="previewFile"
+          @open-app="openMiniApp"
+          @delete-app="deleteMiniApp"
+          @add-fact="addFact"
+          @delete-fact="deleteFact"
+          @approve-command="approveCommand"
+          @reject-command="rejectCommand"
+          @open-session="emit('openSession', $event)"
+        />
+      </Transition>
     </div>
 
     <BotOnboardingModal
@@ -1518,7 +1504,7 @@ onUnmounted(() => {
         :bundle="item.bundle"
         :minimized="item.minimized || item.closed"
         :docked="false"
-        :can-dock="!detailDrawerMode"
+        :can-dock="canDockMiniApp"
         :initial-offset="item.initialOffset"
         :z-index="item.zIndex"
         :is-editing="(workspace?.bots.find(b => b.bot.id === item.bundle.app.botId)?.activeTaskCount ?? 0) > 0"
