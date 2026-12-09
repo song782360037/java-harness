@@ -37,9 +37,8 @@
 
 ## 演示视频
 
-https://github.com/user-attachments/assets/ec8c890e-0a7c-4ec1-a1ac-acecd99e7004
+https://github.com/user-attachments/assets/27a9a512-3f3d-4de2-a0a7-ada56c1fff57
 
-> 30 秒 60fps 产品宣传片：桌面 Bot 团队与沙箱互动小程序 · 人机泳道流水线（ACP 外部智能体 + Cron 定时触发）· 可追溯长期记忆图谱 · 6 大本机 Agent 用量统计与 9 套明暗主题 · Git Worktree 分叉回退 · 局域网移动伴侣（`:4317` 扫码配对）与纯 Java 21 五层架构。
 
 ## 核心亮点
 
