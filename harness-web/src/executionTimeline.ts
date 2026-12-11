@@ -117,6 +117,19 @@ export function toolLabel(tool: ToolExecution): ToolLabel {
       const target = text(args.app) || text(args.app_or_window_id) || text(args.appOrWindowId) || text(args.target)
       return { icon: 'monitor', verb: action ? `桌面应用 ${action}` : '管理桌面应用', target }
     }
+    case 'browser_tabs': return { icon: 'globe', verb: `浏览器标签 ${text(args.action) || 'list'}`, target: text(args.url) || text(args.tab_id) }
+    case 'browser_navigate': return { icon: 'globe', verb: args.action && args.action !== 'goto' ? `浏览器 ${text(args.action)}` : '打开网页', target: text(args.url) || text(args.tab_id) }
+    case 'browser_snapshot': return { icon: 'eye', verb: '读取页面快照', target: text(args.root_ref) || text(args.tab_id) || '当前页' }
+    case 'browser_screenshot': return { icon: 'image', verb: '截取浏览器画面', target: text(args.ref) || text(args.selector) || (args.full_page ? '整页' : '当前视口') }
+    case 'browser_act': {
+      const steps = Array.isArray(args.steps)
+        ? args.steps.map(step => (step && typeof step === 'object' ? text((step as Record<string, unknown>).action) : '')).filter(Boolean)
+        : [text(args.action)].filter(Boolean)
+      return { icon: 'globe', verb: '浏览器交互', target: steps.join(' → ') || '页面操作' }
+    }
+    case 'browser_eval': return { icon: 'code', verb: '执行页面脚本', target: text(args.expression).slice(0, 60) }
+    case 'browser_console_network': return { icon: 'terminal', verb: '查看控制台与网络', target: args.only_errors ? '仅错误' : '全部日志' }
+    case 'browser_handoff': return { icon: 'shield', verb: '请求人工协助', target: text(args.reason) }
     default: return { icon: 'puzzle', verb: '调用', target: tool.name, raw: true }
   }
 }

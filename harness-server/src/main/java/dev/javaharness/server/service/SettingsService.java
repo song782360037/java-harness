@@ -64,6 +64,8 @@ public final class SettingsService implements RunConfigurationSource {
     private volatile ImNotificationTools.Notifier imNotifier;
     // Optional local desktop control decorator & visual retention supplier.
     private volatile java.util.function.BiFunction<Session, RunExtension, RunExtension> desktopControl;
+    // Optional embedded browser control decorator.
+    private volatile java.util.function.BiFunction<Session, RunExtension, RunExtension> browserControl;
     private volatile java.util.function.IntSupplier keepRecentToolImageSteps;
 
     public SettingsService(JdbcSettingsStore store, HarnessSettings initial) {
@@ -294,6 +296,15 @@ public final class SettingsService implements RunConfigurationSource {
                 throw error;
             }
         }
+        var browserDecorator = browserControl;
+        if (browserDecorator != null) {
+            try {
+                extension = browserDecorator.apply(session, extension);
+            } catch (RuntimeException error) {
+                extension.close();
+                throw error;
+            }
+        }
         var botDecorator = bots;
         if (botDecorator != null) {
             try {
@@ -368,6 +379,11 @@ public final class SettingsService implements RunConfigurationSource {
     /** Attach local desktop control tool decorator; disabled settings pass through unchanged. */
     public void useDesktopControl(java.util.function.BiFunction<Session, RunExtension, RunExtension> decorator) {
         this.desktopControl = decorator;
+    }
+
+    /** Attach embedded browser control tool decorator; disabled or unattached hosts pass through unchanged. */
+    public void useBrowserControl(java.util.function.BiFunction<Session, RunExtension, RunExtension> decorator) {
+        this.browserControl = decorator;
     }
 
     /** Attach visual sliding-window screenshot step retention count. */

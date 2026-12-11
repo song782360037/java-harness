@@ -89,6 +89,11 @@ public final class DesktopControlService implements AutoCloseable {
     private final UnattendedSubmissions unattended;
 
     private volatile ComputerUseBackend.Health cachedHealth;
+    private volatile Runnable emergencyStopHook;
+
+    public void onEmergencyStop(Runnable hook) {
+        this.emergencyStopHook = hook;
+    }
 
     public DesktopControlService(
             DesktopControlStore store,
@@ -227,6 +232,14 @@ public final class DesktopControlService implements AutoCloseable {
         } catch (RuntimeException error) {
             log.warn("Desktop backend interruptActive failed during emergency stop", error);
         }
+        Runnable hook = emergencyStopHook;
+        if (hook != null) {
+            try {
+                hook.run();
+            } catch (RuntimeException error) {
+                log.warn("Secondary emergency stop hook failed", error);
+            }
+        }
         var stopped = new ArrayList<String>();
         for (String runId : affected) {
             if (runId == null || runId.isBlank()) continue;
@@ -334,7 +347,9 @@ public final class DesktopControlService implements AutoCloseable {
 
             @Override
             public int keepRecentToolImageSteps() {
-                return captured.keepRecentScreenshots();
+                int base = existing.keepRecentToolImageSteps();
+                int desktopKeep = captured.keepRecentScreenshots();
+                return base >= 0 ? Math.max(base, desktopKeep) : desktopKeep;
             }
 
             @Override

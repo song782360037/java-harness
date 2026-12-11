@@ -1,5 +1,5 @@
 // 桌面壳主进程：拉起后端并加载工作台；关窗收起托盘，明确退出时关闭后端。
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, session, shell, WebContentsView } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -13,6 +13,8 @@ import { readUpdatePolicy } from './update-policy.mjs'
 import { createTaskActivity } from './task-activity.mjs'
 import { createDesktopControl } from './desktop-control.mjs'
 import { createStartupPreferencesStore, resolveDesktopSplashMode } from './startup-preferences.mjs'
+import { createBrowserManager } from './browser/browser-manager.mjs'
+import { startBrowserBridgeServer } from './browser/bridge-server.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const STARTUP_TIMEOUT_MS = 120_000
@@ -30,12 +32,15 @@ let updateShutdown = false
 let installReady = false
 let taskActivity = null
 let desktopControl = null
+let browserManager = null
+let browserBridge = null
 let exitRequested = false
 let pendingTask = null
 let taskNavigationReady = false
 let startupPreferences = null
 let pendingSplashMode = 'none'
 const updateToken = randomUUID()
+const browserBridgeToken = randomUUID()
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -66,9 +71,23 @@ async function start() {
   const loadingStartedAt = Date.now()
   mainWindow = createWindow(startupPreferences.snapshot())
   try {
+    browserManager = createBrowserManager({
+      WebContentsView,
+      session,
+      nativeImage,
+      ipcMain,
+      shell,
+      getWindow: () => mainWindow,
+      getBackendUrl: () => backendUrl,
+      downloadsDir: path.join(app.getPath('userData'), 'browser-downloads'),
+    })
+    browserBridge = await startBrowserBridgeServer({ manager: browserManager, token: browserBridgeToken })
     backendUrl = process.env.HARNESS_DESKTOP_BACKEND_URL || (await startBackend())
     await waitForHealth(backendUrl)
     backendReady = true
+    if (process.env.HARNESS_DESKTOP_BACKEND_URL) {
+      await registerExternalBrowserHost(backendUrl, browserBridge.url, browserBridgeToken)
+    }
     const startup = startupPreferences.snapshot()
     pendingSplashMode = resolveDesktopSplashMode(startup.enabled, Date.now() - loadingStartedAt)
     initializeUpdates()
@@ -206,6 +225,9 @@ async function startBackend() {
     `--harness.settings.key-file=${path.join(data, 'settings.key')}`,
     '--harness.desktop.exit-with-parent=true',
     `--harness.desktop.update-token=${updateToken}`,
+    ...(browserBridge
+      ? [`--harness.browser.bridge-url=${browserBridge.url}`, `--harness.browser.bridge-token=${browserBridgeToken}`]
+      : []),
   ]
   // 工作目录放在用户目录，兜底其余相对路径，避免写入只读的安装目录。
   backend = spawn(java, args, { cwd: home, stdio: ['pipe', log, log], windowsHide: true })
@@ -353,4 +375,23 @@ app.on('before-quit', (event) => {
   })
   child.stdin.end()
 })
-app.on('will-quit', () => { desktopControl?.stop(); taskActivity?.stop(); updates?.stop() })
+async function registerExternalBrowserHost(url, bridgeUrl, token) {
+  try {
+    await fetch(`${url.replace(/\/+$/, '')}/api/browser-control/host/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bridgeUrl, bridgeToken: token }),
+      signal: AbortSignal.timeout(5000),
+    })
+  } catch {
+    // 开发模式下若后端暂未开启注册接口，不影响桌面壳启动。
+  }
+}
+
+app.on('will-quit', () => {
+  browserManager?.stop()
+  void browserBridge?.close()
+  desktopControl?.stop()
+  taskActivity?.stop()
+  updates?.stop()
+})

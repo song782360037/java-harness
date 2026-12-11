@@ -9,16 +9,17 @@ import { desktopAvailable } from './desktopUpdates'
 import ExtensionCenter from './ExtensionCenter.vue'
 import UsageSettings from './UsageSettings.vue'
 import ApprovalSettings from './ApprovalSettings.vue'
+import BrowserControlSettings from './BrowserControlSettings.vue'
 import DesktopControlSettings from './DesktopControlSettings.vue'
 import MemorySettings from './MemorySettings.vue'
 import BotLanSettings from './bots/BotLanSettings.vue'
 import BotSystemSettings from './bots/BotSystemSettings.vue'
 import ImChannelSettings from './im/ImChannelSettings.vue'
 import UiIcon from './UiIcon.vue'
-const props = defineProps<{ initialProfileId: string; initialSection: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'bots' | 'updates' | 'plugins' | 'agents' | 'desktop'; session?: Session; workspaces: Workspace[]; creatingWorkspace: boolean; workspaceDisabled: boolean }>()
+const props = defineProps<{ initialProfileId: string; initialSection: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'bots' | 'updates' | 'plugins' | 'agents' | 'desktop' | 'browser'; session?: Session; workspaces: Workspace[]; creatingWorkspace: boolean; workspaceDisabled: boolean }>()
 const currentWorkspace = computed(() => props.workspaces.find(workspace => workspace.id === props.session?.workspaceId))
 const emit = defineEmits<{ close: []; saved: [settings: ModelProfile]; deleted: [id: string]; changed: []; workspaceSaved: [session: Session]; busy: [value: boolean] }>()
-const section = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'desktop' | 'plugins' | 'usage' | 'memory' | 'devices' | 'im' | 'bots' | 'updates'>(props.initialSection === 'agents' ? 'plugins' : props.initialSection)
+const section = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'desktop' | 'browser' | 'plugins' | 'usage' | 'memory' | 'devices' | 'im' | 'bots' | 'updates'>(props.initialSection === 'agents' ? 'plugins' : props.initialSection)
 const pageTitle = ref<HTMLElement>()
 const contentRef = ref<HTMLElement>()
 watch(section, () => {
@@ -29,6 +30,7 @@ const sections = [{ id: 'general', label: '常规', icon: 'settings' },
   { id: 'models', label: '模型与提供商', icon: 'cube' },
   { id: 'workspace', label: '工作区', icon: 'folder' },
   { id: 'approval', label: '审批', icon: 'shield' },
+  { id: 'browser', label: '内置浏览器', icon: 'globe' },
   { id: 'desktop', label: '桌面控制', icon: 'monitor' },
   { id: 'memory', label: '记忆', icon: 'memory' },
   { id: 'bots', label: 'Bot 与搜索', icon: 'wand' },
@@ -220,6 +222,7 @@ onMounted(() => { pageTitle.value?.focus(); void load() })
           <AppearanceSettings v-show="section === 'appearance'" />
           <UsageSettings v-if="section === 'usage'" />
           <ApprovalSettings v-if="section === 'approval'" @busy="pluginBusy = $event" />
+          <BrowserControlSettings v-if="section === 'browser'" @busy="pluginBusy = $event" />
           <DesktopControlSettings v-if="section === 'desktop'" @busy="pluginBusy = $event" />
           <MemorySettings v-if="section === 'memory'" @busy="pluginBusy = $event" />
           <BotSystemSettings v-if="section === 'bots'" @busy="pluginBusy = $event" />

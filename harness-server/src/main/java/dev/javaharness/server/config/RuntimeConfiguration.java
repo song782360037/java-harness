@@ -7,6 +7,10 @@ import dev.javaharness.adapters.attachment.AttachmentStore;
 import dev.javaharness.adapters.automation.AutomationStore;
 import dev.javaharness.adapters.bot.BotLanStore;
 import dev.javaharness.adapters.bot.BotStore;
+import dev.javaharness.adapters.browser.ActiveBrowserTracker;
+import dev.javaharness.adapters.browser.BrowserApprovalService;
+import dev.javaharness.adapters.browser.BrowserControlStore;
+import dev.javaharness.adapters.browser.ElectronBrowserBackend;
 import dev.javaharness.adapters.command.CommandService;
 import dev.javaharness.adapters.desktop.ActiveControlTracker;
 import dev.javaharness.adapters.desktop.CuaDriverBackend;
@@ -38,6 +42,7 @@ import dev.javaharness.server.service.BotOrchestrator;
 import dev.javaharness.server.service.BotRoutineScheduler;
 import dev.javaharness.server.service.BotService;
 import dev.javaharness.server.service.BotSkillService;
+import dev.javaharness.server.service.BrowserControlService;
 import dev.javaharness.server.service.ComposerInputService;
 import dev.javaharness.server.service.DesktopControlService;
 import dev.javaharness.server.service.DesktopUpdateGate;
@@ -58,6 +63,7 @@ import dev.javaharness.server.service.UsageStatisticsService;
 import dev.javaharness.server.service.WebSearchConfigResolver;
 import dev.javaharness.server.service.WorktreeService;
 import dev.javaharness.server.web.EventController;
+import dev.javaharness.spi.browser.BrowserBackend;
 import dev.javaharness.spi.desktop.ComputerUseBackend;
 import dev.javaharness.spi.run.AgentEngine;
 import dev.javaharness.spi.run.RunConfigurationSource;
@@ -641,6 +647,33 @@ public class RuntimeConfiguration {
         return service;
     }
 
+    /** 内置 AI/人机共享浏览器：Electron WebContentsView + 原生 CDP 桥接、8 工具门面与精准审批。 */
+    @Bean(destroyMethod = "close")
+    @DependsOnDatabaseInitialization
+    BrowserControlService browserControlService(
+            JdbcTemplate jdbc,
+            PlatformTransactionManager transactions,
+            SessionStore sessions,
+            AgentEngine engine,
+            SettingsService settings,
+            ApprovalPolicy approvalPolicy,
+            DesktopControlService desktopControl,
+            ObjectProvider<BrowserBackend> customBackend,
+            @Value("${harness.browser.bridge-url:}") String bridgeUrl,
+            @Value("${harness.browser.bridge-token:}") String bridgeToken) {
+        var tx = new TransactionTemplate(transactions);
+        var store = new BrowserControlStore(jdbc);
+        var approvals = new BrowserApprovalService(store, sessions, tx, approvalPolicy);
+        BrowserBackend backend = customBackend.getIfAvailable(() -> new ElectronBrowserBackend(bridgeUrl, bridgeToken));
+        var service =
+                new BrowserControlService(store, approvals, backend, new ActiveBrowserTracker(), sessions, tx, engine);
+        settings.useBrowserControl(service::decorateRun);
+        settings.useKeepRecentToolImageSteps(
+                () -> Math.max(desktopControl.keepRecentScreenshots(), service.keepRecentScreenshots()));
+        desktopControl.onEmergencyStop(service::interruptAll);
+        return service;
+    }
+
     @Bean
     ApplicationListener<ContextClosedEvent> stopRuntime(
             AgentEngine engine,
@@ -650,8 +683,10 @@ public class RuntimeConfiguration {
             BotLanServer botLanServer,
             ImGatewayService imGateway,
             BotOrchestrator bots,
-            DesktopControlService desktopControl) {
+            DesktopControlService desktopControl,
+            BrowserControlService browserControl) {
         return event -> {
+            browserControl.close();
             desktopControl.close();
             imGateway.close();
             botLanServer.close();

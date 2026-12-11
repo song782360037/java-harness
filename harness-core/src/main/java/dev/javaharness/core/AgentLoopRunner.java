@@ -121,13 +121,14 @@ final class AgentLoopRunner {
                 && definitions.size() < ToolOutputs.MAX_REQUEST_TOOLS
                 && definitions.stream().noneMatch(tool -> tool.name().equals(Subagents.DELEGATE));
         boolean desktopAvailable = Subagents.hasDesktopTools(tools);
-        if (delegate) definitions.add(Subagents.definition(desktopAvailable));
+        boolean browserAvailable = Subagents.hasBrowserTools(tools);
+        if (delegate) definitions.add(Subagents.definition(desktopAvailable, browserAvailable));
         String guidance = !toolEnabled || !useDefaultGuidance
                 ? ""
                 : agent != null
                         ? AgentInstructions.forSubagent(agent)
                         : AgentInstructions.forRequest()
-                                + (delegate ? AgentInstructions.forDelegation(desktopAvailable) : "");
+                                + (delegate ? AgentInstructions.forDelegation(desktopAvailable, browserAvailable) : "");
         return new Toolset(List.copyOf(definitions), spill, delegate, guidance + extensionInstructions);
     }
 

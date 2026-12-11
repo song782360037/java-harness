@@ -22,6 +22,7 @@ const props = defineProps<{
   canExport: boolean
   canExplore: boolean
   explorerOpen: boolean
+  browserOpen?: boolean
   navigationDisabled: boolean
 }>()
 
@@ -34,9 +35,10 @@ const emit = defineEmits<{
   openMemories: []
   openBots: []
   openFlows: []
-  openSettings: [section?: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'updates' | 'plugins' | 'agents' | 'desktop']
+  openSettings: [section?: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'updates' | 'plugins' | 'agents' | 'desktop' | 'browser']
   toggleSidebar: []
   toggleExplorer: []
+  toggleBrowser: []
   exportMarkdown: []
   previewSplash: []
 }>()
@@ -69,6 +71,7 @@ const baseItems = computed<CommandPaletteItem[]>(() => {
     ...(props.canExplore
       ? [{ id: 'action:toggle-explorer', group: 'action' as const, title: props.explorerOpen ? '关闭工作区文件浏览栏' : '打开工作区文件浏览栏', subtitle: '浏览项目目录树并预览源码', keywords: 'files tree explorer code preview 文件 目录 代码 预览', icon: 'folder' }]
       : []),
+    { id: 'action:toggle-browser', group: 'action', title: props.browserOpen ? '收起右侧内置浏览器' : '打开右侧内置浏览器', subtitle: '在工作台右侧分屏预览网页并与 AI 协同操作', keywords: 'browser web preview chrome cdp 内置浏览器 浏览器 网页 分屏', icon: 'globe' },
     { id: 'action:toggle-theme', group: 'action', title: nextTheme.value.label, subtitle: `当前主题：${currentThemeLabel.value}`, keywords: 'theme dark light 主题 明亮 浅色 深色 夜间', icon: nextTheme.value.icon },
     { id: 'action:preview-splash', group: 'action', title: '预览启动动画', subtitle: '全屏重播当前风格的客户端开场动效', keywords: 'splash startup animation intro boot 启动动画 开场 动画 预览', icon: 'play' },
     { id: 'action:toggle-sidebar', group: 'action', title: props.sidebarCollapsed ? '展开侧栏' : '收起侧栏', subtitle: '切换左侧会话导航栏显示状态', keywords: 'sidebar panel 侧栏 折叠 展开', icon: 'panel' },
@@ -78,6 +81,7 @@ const baseItems = computed<CommandPaletteItem[]>(() => {
     { id: 'page:automations', group: 'page', title: '打开自动化', subtitle: '管理定时任务与自动触发规则', keywords: 'automations cron schedule 自动化 定时', icon: 'clock' },
     { id: 'page:settings:appearance', group: 'page', title: '外观、主题与启动动画设置', subtitle: `当前主题：${currentThemeLabel.value} · 切换明暗主题与客户端启动动画`, keywords: 'appearance theme color palette splash startup animation 外观 主题 配色 皮肤 换肤 启动动画 开场 动画', icon: 'palette' },
     { id: 'page:settings:models', group: 'page', title: '模型与供应商设置', subtitle: '配置模型名称、API Key 与思考深度', keywords: 'models provider api key 模型 设置 配置', icon: 'reasoning' },
+    { id: 'page:settings:browser', group: 'page', title: '内置浏览器设置', subtitle: '敏感域名审批、脚本/上传策略与缓存清理', keywords: 'browser web cdp approval 内置浏览器 浏览器 敏感域名 审批 缓存', icon: 'globe' },
     { id: 'page:settings:desktop', group: 'page', title: '桌面控制设置', subtitle: '驱动、权限自检与急停策略', keywords: 'desktop computer use cua control 桌面 控制 驱动 键鼠 急停 黑名单', icon: 'monitor' },
     { id: 'page:settings:general', group: 'page', title: '打开设置与偏好', subtitle: '外观、快捷键、工作区、审批与扩展管理', keywords: 'settings preferences 设置 偏好 扩展 插件', icon: 'settings' },
   ]
@@ -193,12 +197,14 @@ function runItem(item: CommandPaletteItem) {
   if (item.id.startsWith('theme:')) { setTheme(item.id.slice('theme:'.length) as ThemePreference); return }
   if (item.id === 'action:toggle-sidebar') { emit('toggleSidebar'); return }
   if (item.id === 'action:toggle-explorer') { emit('toggleExplorer'); return }
+  if (item.id === 'action:toggle-browser') { emit('toggleBrowser'); return }
   if (item.id === 'page:flows') { emit('openFlows'); return }
   if (item.id === 'page:bots') { emit('openBots'); return }
   if (item.id === 'page:memories') { emit('openMemories'); return }
   if (item.id === 'page:automations') { emit('openAutomations'); return }
   if (item.id === 'page:settings:appearance') { emit('openSettings', 'appearance'); return }
   if (item.id === 'page:settings:models') { emit('openSettings', 'models'); return }
+  if (item.id === 'page:settings:browser') { emit('openSettings', 'browser'); return }
   if (item.id === 'page:settings:desktop') { emit('openSettings', 'desktop'); return }
   if (item.id === 'page:settings:general') { emit('openSettings', 'general'); return }
   if (item.id.startsWith('workspace:')) { if (!props.navigationDisabled) emit('createWorkspaceSession', item.id.slice('workspace:'.length)); return }

@@ -23,6 +23,8 @@ final class Subagents {
     static final String GENERAL = "general";
     static final String DESKTOP = "desktop";
     static final String DESKTOP_PREFIX = "desktop_";
+    static final String BROWSER = "browser";
+    static final String BROWSER_PREFIX = "browser_";
     static final int MAX_DESCRIPTION = 60;
     // A batch launches at most this many subagents at once; extra calls are skipped for a later response.
     static final int MAX_PARALLEL = 4;
@@ -100,18 +102,70 @@ final class Subagents {
                         .anyMatch(definition -> definition.name().startsWith(DESKTOP_PREFIX));
     }
 
+    static boolean hasBrowserTools(WorkspaceTools tools) {
+        return tools != null
+                && tools.definitions().stream()
+                        .anyMatch(definition -> definition.name().startsWith(BROWSER_PREFIX));
+    }
+
     static ToolDefinition definition(boolean desktopEnabled) {
-        return desktopEnabled ? DEFINITION_WITH_DESKTOP : DEFINITION;
+        return definition(desktopEnabled, false);
+    }
+
+    static ToolDefinition definition(boolean desktopEnabled, boolean browserEnabled) {
+        if (!desktopEnabled && !browserEnabled) return DEFINITION;
+        if (desktopEnabled && !browserEnabled) return DEFINITION_WITH_DESKTOP;
+        var agents = new java.util.ArrayList<String>();
+        agents.add(EXPLORE);
+        agents.add(GENERAL);
+        if (desktopEnabled) agents.add(DESKTOP);
+        if (browserEnabled) agents.add(BROWSER);
+        var description = new StringBuilder("把一个独立的子任务交给子智能体，在全新的上下文中完成，只返回它的最终回答。"
+                + "子智能体看不到当前对话，prompt 必须写清目标、范围、已知线索和期望的回答形式。"
+                + "同一次响应中的多个 delegate_task 会并行执行（最多 "
+                + MAX_PARALLEL
+                + " 个）。"
+                + "agent=explore：只读探索，查找文件、追踪调用链、收集证据，不能修改文件；"
+                + "agent=general：可以读取、生成待用户审核的文件修改提案，并使用已启用的插件工具（审批规则与当前任务相同）；");
+        if (desktopEnabled) {
+            description.append("agent=desktop：桌面控制子智能体，专用于观测与操控本机桌面应用窗口（desktop_* 工具），在独立上下文中完成多步 GUI 操作并返回精炼结果；");
+        }
+        if (browserEnabled) {
+            description.append("agent=browser：内置浏览器子智能体，专用于在内置浏览器中完成多步网页调研、表单操作、页面验证与控制台/网络排障（browser_* 工具），只返回精炼结论。");
+        }
+        description.append("子智能体都不能运行构建或测试命令，也不能再委派。");
+        return new ToolDefinition(
+                DELEGATE,
+                description.toString(),
+                Map.of(
+                        "type",
+                        "object",
+                        "properties",
+                        Map.of(
+                                "agent",
+                                Map.of("type", "string", "enum", List.copyOf(agents)),
+                                "description",
+                                Map.of("type", "string", "maxLength", MAX_DESCRIPTION, "description", "3–10 个字的任务标签"),
+                                "prompt",
+                                Map.of("type", "string", "description", "交给子智能体的完整任务说明")),
+                        "required",
+                        List.of("agent", "description", "prompt"),
+                        "additionalProperties",
+                        false));
     }
 
     record Request(String agent, String description, String prompt) {}
 
     /** Validate the delegation arguments; the message explains the first problem to the model. */
     static Request parse(String arguments) {
-        return parse(arguments, false);
+        return parse(arguments, false, false);
     }
 
     static Request parse(String arguments, boolean desktopEnabled) {
+        return parse(arguments, desktopEnabled, false);
+    }
+
+    static Request parse(String arguments, boolean desktopEnabled, boolean browserEnabled) {
         Map<String, String> values = strings(arguments);
         if (values == null) throw new IllegalArgumentException("参数需为只含字符串字段的 JSON 对象");
         if (!Set.of("agent", "description", "prompt").containsAll(values.keySet()))
@@ -119,13 +173,16 @@ final class Subagents {
         String agent = values.getOrDefault("agent", "");
         String description = values.getOrDefault("description", "").strip();
         String prompt = values.getOrDefault("prompt", "").strip();
-        boolean validAgent =
-                agent.equals(EXPLORE) || agent.equals(GENERAL) || (desktopEnabled && agent.equals(DESKTOP));
-        if (!validAgent)
-            throw new IllegalArgumentException(
-                    desktopEnabled
-                            ? "agent 需为 " + EXPLORE + "、" + GENERAL + " 或 " + DESKTOP
-                            : "agent 需为 " + EXPLORE + " 或 " + GENERAL);
+        boolean validAgent = agent.equals(EXPLORE)
+                || agent.equals(GENERAL)
+                || (desktopEnabled && agent.equals(DESKTOP))
+                || (browserEnabled && agent.equals(BROWSER));
+        if (!validAgent) {
+            var allowed = new java.util.ArrayList<String>(List.of(EXPLORE, GENERAL));
+            if (desktopEnabled) allowed.add(DESKTOP);
+            if (browserEnabled) allowed.add(BROWSER);
+            throw new IllegalArgumentException("agent 需为 " + String.join("、", allowed));
+        }
         if (description.isEmpty() || description.length() > MAX_DESCRIPTION)
             throw new IllegalArgumentException("description 需为 1–" + MAX_DESCRIPTION + " 个字符");
         if (prompt.isEmpty()) throw new IllegalArgumentException("prompt 不能为空");
@@ -133,8 +190,9 @@ final class Subagents {
     }
 
     /**
-     * Tools of the root visible to one built-in agent: explore keeps read-only tools (excluding desktop_*),
-     * desktop keeps desktop_* plus read_tool_output/load_skill/read_plugin_resource, and general drops root-only ones.
+     * Tools of the root visible to one built-in agent: explore keeps read-only tools (excluding desktop_* / browser_*),
+     * desktop keeps desktop_* plus read_tool_output/load_skill/read_plugin_resource,
+     * browser keeps browser_* plus read_tool_output/load_skill/read_plugin_resource, and general drops root-only ones.
      */
     static WorkspaceTools tools(WorkspaceTools root, String agent) {
         return new WorkspaceTools() {
@@ -142,6 +200,7 @@ final class Subagents {
                 return switch (agent) {
                     case EXPLORE -> READ_ONLY.contains(name);
                     case DESKTOP -> name.startsWith(DESKTOP_PREFIX) || DESKTOP_EXTRAS.contains(name);
+                    case BROWSER -> name.startsWith(BROWSER_PREFIX) || DESKTOP_EXTRAS.contains(name);
                     default -> !ROOT_ONLY.contains(name);
                 };
             }

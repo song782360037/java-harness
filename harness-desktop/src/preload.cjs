@@ -37,4 +37,28 @@ contextBridge.exposeInMainWorld('harnessDesktop', {
       return () => ipcRenderer.removeListener('desktopControl:emergencyStopped', handler)
     },
   },
+  browser: {
+    getState: () => ipcRenderer.invoke('browser:getState'),
+    setPanelOpen: open => ipcRenderer.invoke('browser:setPanelOpen', open),
+    setBounds: bounds => ipcRenderer.invoke('browser:setBounds', bounds),
+    setOccluded: occluded => ipcRenderer.invoke('browser:setOccluded', occluded),
+    setDragging: dragging => ipcRenderer.invoke('browser:setDragging', dragging),
+    openTab: opts => ipcRenderer.invoke('browser:openTab', opts),
+    focusTab: tabId => ipcRenderer.invoke('browser:focusTab', tabId),
+    closeTab: tabId => ipcRenderer.invoke('browser:closeTab', tabId),
+    navigate: payload => ipcRenderer.invoke('browser:navigate', payload),
+    goBack: tabId => ipcRenderer.invoke('browser:goBack', tabId),
+    goForward: tabId => ipcRenderer.invoke('browser:goForward', tabId),
+    reload: tabId => ipcRenderer.invoke('browser:reload', tabId),
+    openDevTools: tabId => ipcRenderer.invoke('browser:openDevTools', tabId),
+    openExternal: tabId => ipcRenderer.invoke('browser:openExternal', tabId),
+    takeOver: tabId => ipcRenderer.invoke('browser:takeOver', tabId),
+    resolveHandoff: payload => ipcRenderer.invoke('browser:resolveHandoff', payload),
+    clearData: () => ipcRenderer.invoke('browser:clearData'),
+    onState: listener => {
+      const handler = (_event, state) => listener(state)
+      ipcRenderer.on('browser:state', handler)
+      return () => ipcRenderer.removeListener('browser:state', handler)
+    },
+  },
 })

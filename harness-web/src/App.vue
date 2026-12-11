@@ -14,6 +14,11 @@ import {
   refreshDesktopControlStatus,
   triggerDesktopEmergencyStop,
 } from './desktopControl'
+import {
+  activeEmbeddedBrowser,
+  computeBrowserOccluded,
+  connectEmbeddedBrowser,
+} from './browserControl'
 import { finishStartupSplash, previewStartupAnimation, startupSplash } from './startupAnimation'
 import type { TaskActivity } from './taskActivityModel'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -41,6 +46,7 @@ const FlowsPage = defineAsyncComponent(() => import('./FlowsPage.vue'))
 const BotsPage = defineAsyncComponent(() => import('./bots/BotsPage.vue'))
 const CommandPalette = defineAsyncComponent(() => import('./CommandPalette.vue'))
 const WorkspaceExplorerPanel = defineAsyncComponent(() => import('./WorkspaceExplorerPanel.vue'))
+const BrowserPanel = defineAsyncComponent(() => import('./BrowserPanel.vue'))
 import { modifierKeyLabel, preferences, shouldSendPrompt } from './preferences'
 import { isPaletteShortcut } from './commandPalette'
 import { downloadSessionMarkdown } from './sessionExport'
@@ -67,10 +73,30 @@ const showFlows = ref(false)
 const showBots = ref(false)
 const showCommandPalette = ref(false)
 const showExplorer = ref(false)
+const showBrowser = ref(false)
 const explorerTab = ref<'files' | 'git'>('files')
 function openGitExplorer() {
   explorerTab.value = 'git'
+  showBrowser.value = false
   showExplorer.value = true
+}
+function toggleExplorer() {
+  const next = !showExplorer.value
+  if (next) showBrowser.value = false
+  showExplorer.value = next
+}
+function toggleBrowser() {
+  const next = !showBrowser.value
+  if (next) showExplorer.value = false
+  showBrowser.value = next
+}
+const savedBrowserWidth = Number(storageGet('harness.browser.width'))
+const browserWidth = ref(Number.isFinite(savedBrowserWidth) && savedBrowserWidth > 0 ? Math.max(380, Math.min(960, savedBrowserWidth)) : 560)
+watch(browserWidth, value => storageSet('harness.browser.width', String(value)))
+const hasOpenModalDialog = ref(false)
+let modalDialogObserver: MutationObserver | null = null
+function syncOpenModalDialogs() {
+  hasOpenModalDialog.value = !!document.querySelector('dialog[open]')
 }
 const splashRevealing = ref(false)
 let splashRevealTimer: number | undefined
@@ -204,6 +230,7 @@ const taskNavigationBlocked = computed(() => submitting.value || loading.value |
 const queuedTask = ref<TaskActivity>()
 let disconnectTaskActivity = () => {}
 let disconnectDesktopControl = () => {}
+let disconnectEmbeddedBrowser = () => {}
 const desktopStopping = ref(false)
 const desktopShortcutLabel = computed(() =>
   desktopControlShortcut.value?.registered && desktopControlShortcut.value.accelerator
@@ -223,7 +250,7 @@ async function handleDesktopEmergencyStop() {
     desktopStopping.value = false
   }
 }
-const settingsSection = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents' | 'desktop'>('general')
+const settingsSection = ref<'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents' | 'desktop' | 'browser'>('general')
 const fontSize = computed(() => ({ small: 13, standard: 14, large: 16 })[preferences.value.chatFontSize])
 // 根字号控制全局文字，辅助文字仍保留最小可读尺寸。
 watch(fontSize, value => {
@@ -461,7 +488,7 @@ async function workspacePicked(session: Session) {
     document.getElementById('composer-workspace')?.focus()
   }
 }
-function openSettings(section: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents' | 'desktop' = 'general', creating = false) {
+function openSettings(section: 'general' | 'appearance' | 'models' | 'workspace' | 'approval' | 'memory' | 'devices' | 'im' | 'updates' | 'plugins' | 'agents' | 'desktop' | 'browser' = 'general', creating = false) {
   if (workspaceChanging.value) return
   settingsSection.value = section
   creatingWorkspace.value = creating
@@ -1096,13 +1123,43 @@ async function cancel() {
   } catch (cause) { if (version === revision) error.value = cause instanceof Error ? cause.message : '停止失败' }
   finally { cancelling.value = false }
 }
+const browserOccluded = computed(() =>
+  computeBrowserOccluded({
+    panelOpen: showBrowser.value,
+    showSettings: showSettings.value,
+    showAutomations: showAutomations.value,
+    showMemories: showMemories.value,
+    showFlows: showFlows.value,
+    showBots: showBots.value,
+    showCommandPalette: showCommandPalette.value,
+    hasRewindDialog: !!rewindingRun.value,
+    browsingWorkspace: browsingWorkspace.value,
+    splashActive: startupSplash.value.mode !== 'none',
+    hasOpenModalDialog: hasOpenModalDialog.value,
+    mobileSidebarOpen: isMobile.value && !sidebarCollapsed.value,
+  }),
+)
 onMounted(() => {
   void initialize().finally(() => {
     disconnectTaskActivity = connectTaskActivity(task => { void openTask(task) })
     disconnectDesktopControl = connectDesktopControlStatus(() => {
       if (selectedId.value) scheduleRefresh(selectedId.value, revision, 100)
     })
+    disconnectEmbeddedBrowser = connectEmbeddedBrowser(() => {
+      showExplorer.value = false
+      showBrowser.value = true
+    })
   })
+  if (typeof MutationObserver !== 'undefined') {
+    syncOpenModalDialogs()
+    modalDialogObserver = new MutationObserver(syncOpenModalDialogs)
+    modalDialogObserver.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    })
+  }
   mobileLayout.addEventListener('change', onLayoutChange)
   window.addEventListener('focus', reloadSessions)
   window.addEventListener('keydown', onGlobalKeydown)
@@ -1112,6 +1169,9 @@ onMounted(() => {
 onUnmounted(() => {
   disconnectTaskActivity()
   disconnectDesktopControl()
+  disconnectEmbeddedBrowser()
+  modalDialogObserver?.disconnect()
+  modalDialogObserver = null
   revision++
   source?.close()
   clearTimeout(reconnectTimer); clearTimeout(watchdogTimer); clearTimeout(refreshTimer); clearTimeout(splashRevealTimer); clearTimeout(exportConfirmTimer)
@@ -1170,7 +1230,8 @@ onUnmounted(() => {
             @refresh="loadSessionWorktree(selectedId)"
             @open-git="openGitExplorer"
           />
-          <button v-if="snapshot?.session.workspace" type="button" class="icon-button header-explorer-button" :class="{ active: showExplorer }" :aria-pressed="showExplorer" aria-label="切换工作区文件浏览栏" title="工作区文件与代码预览" @click="showExplorer = !showExplorer"><UiIcon name="folder" :size="16" /></button>
+          <button v-if="snapshot?.session.workspace" type="button" class="icon-button header-explorer-button" :class="{ active: showExplorer }" :aria-pressed="showExplorer" aria-label="切换工作区文件浏览栏" title="工作区文件与代码预览" @click="toggleExplorer"><UiIcon name="folder" :size="16" /></button>
+          <button type="button" class="icon-button header-browser-button" :class="{ active: showBrowser }" :aria-pressed="showBrowser" aria-label="切换右侧内置浏览器" title="右侧内置浏览器（AI / 人机共享）" @click="toggleBrowser"><UiIcon name="globe" :size="16" /><span v-if="activeEmbeddedBrowser.active" class="header-browser-dot" :class="{ waiting: activeEmbeddedBrowser.state === 'WAITING_USER' }" aria-hidden="true" /></button>
           <button v-if="snapshot?.runs.length" type="button" class="icon-button" :class="{ 'is-confirmed': exportedConfirm }" :aria-label="exportedConfirm ? '已导出 Markdown' : '导出当前会话为 Markdown'" :title="exportedConfirm ? '已导出为 Markdown' : '导出为 Markdown'" @click="exportCurrentSession"><UiIcon :name="exportedConfirm ? 'check' : 'download'" :size="16" /></button>
           <button type="button" class="header-command-button" :disabled="workspaceChanging || settingsBusy" aria-label="打开快速命令面板" :title="`快速命令与全文搜索 (${modifierKeyLabel} + K)`" @click="showCommandPalette = true"><UiIcon name="search" :size="14" /><kbd>{{ modifierKeyLabel }} K</kbd></button>
           <TaskCenterButton />
@@ -1192,6 +1253,20 @@ onUnmounted(() => {
             <button type="button" class="desktop-estop-btn" :disabled="desktopStopping" @click="handleDesktopEmergencyStop">
               <UiIcon name="stop" :size="13" />
               <span>{{ desktopStopping ? '急停中…' : '急停' }}</span>
+            </button>
+          </div>
+        </div>
+      </Transition>
+      <Transition name="ui-fade">
+        <div v-if="activeEmbeddedBrowser.state === 'WAITING_USER' && !showBrowser" class="desktop-active-banner" role="status" aria-live="polite">
+          <div class="desktop-active-banner-info">
+            <UiIcon name="globe" :size="15" />
+            <strong>内置浏览器等待你协助</strong>
+            <span class="desktop-active-target">{{ activeEmbeddedBrowser.handoffReason || '请完成页面人工操作' }}</span>
+          </div>
+          <div class="desktop-active-banner-actions">
+            <button type="button" class="desktop-estop-btn" @click="showExplorer = false; showBrowser = true">
+              <span>打开浏览器</span>
             </button>
           </div>
         </div>
@@ -1290,6 +1365,13 @@ onUnmounted(() => {
           @worktree-changed="onWorktreeChanged"
         />
       </Transition>
+      <BrowserPanel
+        v-if="showBrowser"
+        v-model:width="browserWidth"
+        :occluded="browserOccluded"
+        @close="showBrowser = false"
+        @open-settings="openSettings('browser')"
+      />
       </div>
     </main>
     <AutomationsPage v-if="showAutomations" v-show="!showSettings" :workspaces="workspaces" :profiles="profiles" :sidebar-collapsed="sidebarCollapsed" :default-workspace-id="snapshot?.session.workspaceId || ''" :default-profile-id="selectedProfileId" :inert="isMobile && !sidebarCollapsed || undefined" @open-session="openAutomationSession" @open-flow="openFlowTask" @expand-sidebar="sidebarCollapsed = false" />
@@ -1321,6 +1403,7 @@ onUnmounted(() => {
       :can-export="!!snapshot?.runs.length"
       :can-explore="!!snapshot?.session.workspace"
       :explorer-open="showExplorer"
+      :browser-open="showBrowser"
       :navigation-disabled="loading || submitting || settingsBusy || workspaceChanging"
       @close="showCommandPalette = false"
       @create-session="createSession"
@@ -1332,7 +1415,8 @@ onUnmounted(() => {
       @open-flows="closeSettings(); openFlows()"
       @open-settings="openSettings($event)"
       @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
-      @toggle-explorer="closeSettings(); showAutomations = false; showMemories = false; showFlows = false; showBots = false; showExplorer = !showExplorer"
+      @toggle-explorer="closeSettings(); showAutomations = false; showMemories = false; showFlows = false; showBots = false; toggleExplorer()"
+      @toggle-browser="closeSettings(); showAutomations = false; showMemories = false; showFlows = false; showBots = false; toggleBrowser()"
       @export-markdown="exportCurrentSession"
       @preview-splash="previewStartupAnimation()"
     />

@@ -73,7 +73,10 @@ final class SubagentRunner {
             throws InterruptedException {
         Subagents.Request request;
         try {
-            request = Subagents.parse(call.arguments(), Subagents.hasDesktopTools(parent.tools()));
+            request = Subagents.parse(
+                    call.arguments(),
+                    Subagents.hasDesktopTools(parent.tools()),
+                    Subagents.hasBrowserTools(parent.tools()));
         } catch (IllegalArgumentException error) {
             return CompletableFuture.completedFuture(new WorkspaceTools.Result(false, error.getMessage()));
         }
