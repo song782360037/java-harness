@@ -941,7 +941,7 @@ public final class CuaDriverBackend implements ComputerUseBackend {
             McpAsyncClient client = McpClient.async(transport)
                     .requestTimeout(initTimeout)
                     .initializationTimeout(initTimeout)
-                    .clientInfo(new McpSchema.Implementation("java-harness-desktop", "0.6.0"))
+                    .clientInfo(new McpSchema.Implementation("java-harness-desktop", "0.6.1"))
                     .capabilities(McpSchema.ClientCapabilities.builder().build())
                     .loggingConsumer(ignored -> Mono.empty())
                     .enableCallToolSchemaCaching(false)
