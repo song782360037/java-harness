@@ -4,10 +4,9 @@
 
 # Java Harness
 
-**用 Java 21 构建的本地优先 AI 编程工作台**
+**本地优先的 AI 编程工作台**
 
-连接你选择的模型与项目工作区，将跨平台本机桌面控制、桌面 Bot 团队与互动小程序、5 大平台双向 IM、<br>
-全本机多 Agent 用量统计、人机泳道流水线、长期记忆图谱与 MCP / ACP 扩展生态汇聚于一处，所有数据留在你本机。
+用你自己的模型，在你自己的电脑上编程、带一个 Bot 团队、远程指挥任务 —— 代码、记忆和密钥都留在本机。
 
 <p>
   <a href="https://github.com/song782360037/java-harness/actions/workflows/build.yml"><img src="https://github.com/song782360037/java-harness/actions/workflows/build.yml/badge.svg" alt="Build" /></a>
@@ -21,13 +20,14 @@
 </p>
 
 <p>
+  <a href="#30秒看懂">30 秒看懂</a> ·
   <a href="#演示视频">演示视频</a> ·
-  <a href="#核心亮点">核心亮点</a> ·
   <a href="#界面预览">界面预览</a> ·
+  <a href="#核心能力">核心能力</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#插件与扩展">插件与扩展</a> ·
   <a href="#系统架构">系统架构</a> ·
-  <a href="#文档导航">文档导航</a> ·
+  <a href="#常见问题">常见问题</a> ·
   <a href="#参与贡献">参与贡献</a>
 </p>
 
@@ -35,25 +35,29 @@
 
 ---
 
+## 30 秒看懂
+
+**Java Harness 是什么？**
+
+一个运行在本机的开源 AI 编程工作台。接上你选的模型，打开你的项目工作区，就能写代码、审变更、跑流水线、让 Bot 团队在后台干活 —— 不用把项目和数据交给云端工作台。
+
+**适合谁？**
+
+- 想自己掌控模型、密钥和数据的开发者
+- 同时用 Claude Code、Codex 等多个本地 Agent，想看清用量和成本的人
+- 想用微信 / 飞书 / Telegram 远程触发任务，或想给团队搭一套固定研发流水线的人
+
+**先说清楚：**
+
+- 桌面客户端内置精简 JRE，**不用预装 JDK**；从源码构建才需要 JDK 21。
+- 主服务默认只监听 `127.0.0.1`，会话、记忆、加密凭据存在本机 H2 数据库。
+- 它不是操作系统级安全沙箱，命令仍以当前系统账户权限运行，别在不信任的仓库里开完全访问模式。
+
 ## 演示视频
 
+30 秒快速看一下整体长什么样：
+
 https://github.com/user-attachments/assets/27a9a512-3f3d-4de2-a0a7-ada56c1fff57
-
-
-## 核心亮点
-
-Java Harness 是一个运行在本机的开源 AI 编程工作台，提供 **Windows / macOS / Linux 跨平台桌面客户端**（内置精简 JRE，无需预装 JDK），也可作为单个可运行 JAR 在任意 JDK 21 环境中启动。
-
-- **跨平台本机桌面控制（Computer Use）**：集成独立 MIT 许可 Rust 驱动 `cua-driver`（Windows / macOS / Linux），在「设置 → 桌面控制」支持一键下载安装（HTTP/1.1 断点续传 + SHA-256 校验）与三端权限自检；打通多模态工具截图通路与视觉滑动裁剪、内置 `desktop` 子智能体、已有窗口复用与托盘唤醒（避免重复拉起微信等应用）、默认自主执行分层审批、敏感应用黑名单，以及 Electron 跨平台全局急停热键与无焦点置顶状态浮层。
-- **5 大平台双向 IM 适配**：原生接入 **微信 ClawBot、企业微信、飞书、Telegram、QQ** 5 大 IM 平台，支持双向消息收发与本机会话/任务实时联动，随时在常用聊天工具中远程触发与跟进任务。
-- **桌面 Bot 团队、互动小程序与手机伴侣**：组建多角色常驻数字员工团队（30 款原创矢量角色图库、3D 翻面工牌与明暗自适应工位、灵动岛、聊天/后台任务分离调度、跨 Bot `@` 静默委派、SOP 做法与例行定时）；支持 Bot 生成沙箱单文件 HTML 互动小程序（分屏展示、全链路安全 HTML 预览、热更新与 5 分钟热保活）；按需开启独立端口 `4317` 局域网手机伴侣，同一 Wi-Fi 下扫码输入 4 位配对码即可在手机端指挥 Bot 与打开小程序。
-- **全本机多 Agent 用量全景与现代工作台**：自动聚合本机 **Java Harness、Claude Code、Codex、Antigravity、WorkBuddy 与 Qoder** 会话日志，提供多源堆叠趋势、365 天贡献热力图、缓存命中率与磁盘增量缓存预热；原生内置 **9 套精选明暗主题**与可配置桌面启动动画，配备工作区文件树、Git 变更审阅面板、`Ctrl/Cmd+K` 命令面板及跨会话全文检索。
-- **Git Worktree 隔离、变更审阅与检查点分叉回退**：支持按会话创建独立 Git Worktree 分支并行开发，内置变更 Diff 审阅、暂存、提交与 Worktree 安全回并面板；支持从任意历史检查点一键分叉（Fork）或回退（Rewind，含文件变更逆序安全还原）；自动加载 `.harness/instructions.md` / `AGENTS.md` / `CLAUDE.md` 项目规范与 `.harness/prompts` 快捷任务模板。
-- **联网检索与增强代码工具链**：主工作台内置 `web_search` / `web_fetch` 联网能力与 `find_files` / 正则 `search_files` / `replace_all` / 安全 `delete` 文件审核；终端输出支持 ANSI 清理、流切换与关键词过滤。
-- **人机泳道流水线与定时自动化**：按需求生成固定研发流水线，AI 岗位支持绑定 `/claude`、`/codex` 等 ACP 外部智能体自动流转，关键节点在「你」泳道人工把关与打回闭环；定时自动化支持每天 / 工作日 / 每周 / 每小时 / Cron 自动新建会话或防重入触发流水线。
-- **可追溯长期记忆图谱**：从历史对话中自动沉淀架构约定、工程偏好与排障经验，以主题聚类知识图谱呈现，支持显式关系连线、跨会话召回、原文来源追溯与人工纠偏。
-- **多模型热切与开放扩展生态**：接入任意兼容 OpenAI Chat Completions 接口的服务或本地模型网关（支持瞬态错误自动重试与思考强度调节）；统一管理插件包、Markdown 技能、MCP 连接器（`stdio` 与 Streamable HTTP）以及外部 ACP 智能体（`/claude`、`/codex`）。
-- **纯 Java 21 内核 · 本机优先**：`harness-core` 与 `harness-spi` 零框架依赖；主服务仅监听 `127.0.0.1`，会话、记忆与加密凭据保存在本机 H2 数据库，支持并行只读/实现子智能体与完整运行快照留痕。
 
 ## 界面预览
 
@@ -84,47 +88,83 @@ Java Harness 是一个运行在本机的开源 AI 编程工作台，提供 **Win
   </tr>
 </table>
 
-## 功能一览
+## 核心能力
 
-| 能力 | 说明 |
+### 1. 编程工作台
+
+- 工作区文件树、Git 变更审阅、`Ctrl/Cmd+K` 命令面板、跨会话全文检索，9 套明暗主题。
+- 内置 `web_search` / `web_fetch`、`find_files` / 正则 `search_files` / `replace_all` / 安全 `delete`，终端支持 ANSI 清理与关键词过滤。
+- 自动加载 `.harness/instructions.md` / `AGENTS.md` / `CLAUDE.md` 项目规范和 `.harness/prompts` 快捷任务。
+
+### 2. Git Worktree 与检查点
+
+- 按会话创建独立 Git Worktree 并行开发，Diff 审阅、暂存、提交、安全回并都在面板里完成。
+- 从任意历史检查点一键分叉（Fork）继续探索，或回退（Rewind），按逆序安全还原之后的文件改动。
+
+### 3. Bot 团队、互动小程序与手机伴侣
+
+- 组建多角色常驻数字员工团队：30 款原创矢量角色、3D 翻面工牌、灵动岛、聊天 / 后台任务分离调度、跨 Bot `@` 静默委派、SOP 做法与例行定时。
+- Bot 能生成沙箱单文件 HTML 互动小程序，分屏展示、热更新，最小化后 5 分钟热保活。
+- 局域网手机伴侣默认关闭，按需开启独立端口 `4317`，同一 Wi-Fi 下扫码 + 4 位配对码就能在手机上指挥 Bot、打开小程序。
+
+### 4. 桌面控制（Computer Use）
+
+- 集成独立 MIT 许可 Rust 驱动 `cua-driver`（Windows / macOS / Linux），在「设置 → 桌面控制」一键下载安装（断点续传 + SHA-256 校验）与三端权限自检。
+- 内置 `desktop` 子智能体、多模态截图与视觉滑动裁剪、已有窗口复用与托盘唤醒、自主执行分层审批、敏感应用黑名单、全局急停热键与无焦点置顶状态浮层。
+
+### 5. 5 大平台双向 IM
+
+原生接入 **微信 ClawBot、企业微信、飞书、Telegram、QQ**，双向收发消息，本机会话 / 任务实时联动，在常用聊天工具里远程触发与跟进任务。
+
+### 6. 记忆、流水线与用量
+
+- **长期记忆图谱：** 从历史对话自动沉淀架构约定、工程偏好与排障经验，主题聚类呈现，支持显式关系连线、跨会话召回、原文来源追溯与人工纠偏。
+- **人机泳道流水线：** 按需求生成固定研发流水线，AI 岗位可绑定 `/claude`、`/codex` 等 ACP 外部智能体自动流转，关键节点在「你」泳道人工把关、打回闭环。
+- **定时自动化：** 每天 / 工作日 / 每周 / 每小时 / Cron，自动新建会话或防重入触发流水线。
+- **多 Agent 用量全景：** 自动聚合本机 Java Harness、Claude Code、Codex、Antigravity、WorkBuddy 与 Qoder 的会话日志，看堆叠趋势、365 天热力图、缓存命中率与模型明细。
+
+### 7. 模型与扩展生态
+
+- 接任意兼容 OpenAI Chat Completions 接口的服务或本地模型网关，支持瞬态错误自动重试与思考强度调节。
+- 统一管理插件包、Markdown 技能、MCP 连接器（`stdio` 与 Streamable HTTP）与外部 ACP 智能体（`/claude`、`/codex`）。
+
+> 完整的能力对照见下表，原先的长段落都收进了这里，不再重复写两遍。
+
+| 能力 | 一句话说明 |
 | --- | --- |
-| **本机桌面控制（Computer Use）** | 集成 MIT `cua-driver`（Windows / macOS / Linux），支持 7 个原子桌面工具、坐标缩放、无障碍树截断、多模态截图回传与时间线预览、内置 `desktop` 子智能体、已有应用复用/托盘唤醒、自主执行/按应用/逐次确认三档审批、敏感应用黑名单与全局急停浮层。 |
-| **5 大平台双向 IM 适配** | 支持微信 ClawBot、企业微信、飞书、Telegram、QQ 双向消息接入与会话任务联动，统一在设置页配置启停与凭据加密存储。 |
-| **Bot 团队工作台** | 聊天与后台任务双轨调度、跨 Bot `@` 静默委派、双区文件（资料库 + 绑定工作区）、SOP 做法与全局技能导入、例行定时、30 款原创 SVG 角色、3D 翻面工牌工位、灵动岛与工作台排版/动效体系。 |
-| **沙箱互动小程序** | Bot 可在后台生成单文件 HTML 互动看板或小工具，运行于沙箱 `iframe` 并支持全链路安全 HTML 预览、分屏交互、热更新与 `window.harnessBot` 双向通信，最小化后 5 分钟热保活。 |
-| **局域网手机伴侣** | 默认关闭、按需启停的独立端口（`4317`）服务，支持同局域网扫码 + 4 位配对码与 HttpOnly Cookie 授权，在手机上查看 Bot 团队、收发消息与打开小程序。 |
-| **多 Agent 用量统计** | 并行流式解析并增量缓存 Java Harness、Claude Code、Codex、Antigravity、WorkBuddy 与 Qoder 本机日志，展示堆叠趋势、缓存命中率、模型明细与近一年热力图。 |
-| **固定泳道流水线** | 按需求生成可复用的岗位流转图，串联触发器、内置模型 / ACP 外部智能体岗位与「你」人工把关节点，支持打回补充闭环并接入任务中心与桌面通知。 |
-| **定时自动化** | 配置提示词、工作区、模型与频率（每天 / 工作日 / 每周 / 每小时 / Cron / 手动），到点自动新建会话或防重入触发固定流水线。 |
-| **长期记忆图谱** | 开启后自动从对话提炼项目记忆，在主题图谱中查看聚类、建立显式关系、人工纠偏并追溯原始会话出处。 |
-| **Git Worktree 与变更审阅** | 支持会话级 Git Worktree 隔离开发，右侧面板直接审阅文件 Diff、暂存/取消暂存、本地提交并将 Worktree 分支安全回并至主工作区。 |
-| **检查点分叉与回退** | 支持从任意历史消息节点分叉新会话继续探索，或原地回退会话并按逆序还原该节点之后通过文件审核写入的本地改动。 |
-| **工作台、代码工具与项目规范** | 内置文件树代码预览、`find_files` / 正则 `search_files` / `web_search` / `web_fetch`、终端输出检索过滤、自动加载项目规范文件（`AGENTS.md` / `CLAUDE.md` 等）及 `/` 项目快捷任务模板。 |
-| **9 套主题与启动动画** | 提供 5 套浅色与 4 套深色共 9 套精选明暗主题及三种桌面端开场动画风格，即切即存。 |
-| **提示词优化与可控边界** | 结合最近对话、文件引用与相关记忆润色草稿；提供手动 / 智能 / 完全访问三档执行策略、命令规则及完整运行快照记录。 |
+| 本机桌面控制 | 7 个原子桌面工具、坐标缩放、无障碍树截断、多模态截图回传与时间线预览，三档审批 + 黑名单 + 急停 |
+| 5 大平台 IM | 微信 / 企业微信 / 飞书 / Telegram / QQ 双向接入，设置页统一配置启停与加密凭据 |
+| Bot 团队 | 双轨调度、跨 Bot 委派、双区文件、SOP 与全局技能导入、例行定时、30 款 SVG 角色 |
+| 沙箱小程序 | 单文件 HTML 看板 / 小工具，沙箱 `iframe`、安全预览、分屏交互、`window.harnessBot` 双向通信 |
+| 手机伴侣 | 端口 `4317`，扫码 + 4 位配对码 + HttpOnly Cookie，手机上查看 Bot、收发消息、打开小程序 |
+| 用量统计 | 并行流式解析 + 增量缓存 6 大本地 Agent 日志，趋势、缓存命中率、模型明细、近一年热力图 |
+| 泳道流水线 | 可复用岗位流转图，触发器 + 内置模型 / ACP 岗位 + 人工把关节点，打回闭环，接入任务中心与桌面通知 |
+| 定时自动化 | 每天 / 工作日 / 每周 / 每小时 / Cron / 手动，到点新建会话或触发流水线 |
+| 长期记忆 | 对话提炼项目记忆，主题图谱、显式关系、人工纠偏、追溯原始会话 |
+| Git Worktree | 会话级隔离开发，Diff 审阅、暂存 / 取消暂存、提交、安全回并 |
+| 检查点分叉 / 回退 | 从任意消息节点分叉，或原地回退并逆序还原之后的文件改动 |
+| 工作台与代码工具 | 文件树预览、`find_files` / `search_files` / `web_search` / `web_fetch`、终端检索过滤、项目规范自动加载 |
+| 主题与启动动画 | 5 浅 + 4 深共 9 套主题，三种桌面开场动画，即切即存 |
+| 提示词优化与边界 | 结合最近对话、文件引用与相关记忆润色草稿；手动 / 智能 / 完全访问三档执行策略、命令规则、完整运行快照 |
 
 ## 快速开始
 
 ### 方式一：下载桌面客户端（推荐）
 
-前往 [Releases](https://github.com/song782360037/java-harness/releases) 选择对应平台安装包（均内置精简 JRE，无需预装 JDK）：
+前往 [Releases](https://github.com/song782360037/java-harness/releases) 选对应平台安装包，均内置精简 JRE，无需预装 JDK：
 
-- **Windows (x64)**：`Java-Harness-Setup-<版本>-x64.exe`（支持应用内自动更新，数据保存在 `%APPDATA%\Java Harness\`）
-- **macOS (Apple Silicon / Intel)**：`Java-Harness-<版本>-mac-arm64.dmg` 或 `Java-Harness-<版本>-mac-x64.dmg`（数据保存在 `~/Library/Application Support/Java Harness/`）
-- **Linux (x64)**：`Java-Harness-<版本>-linux-x64.AppImage`（支持应用内自动更新）或 `Java-Harness-<版本>-linux-x64.deb`（数据保存在 `~/.config/Java Harness/`）
+| 平台 | 安装包 | 数据保存在 |
+| --- | --- | --- |
+| Windows (x64) | `Java-Harness-Setup-<版本>-x64.exe`，支持应用内自动更新 | `%APPDATA%\Java Harness\` |
+| macOS (Apple Silicon / Intel) | `Java-Harness-<版本>-mac-arm64.dmg` 或 `-mac-x64.dmg` | `~/Library/Application Support/Java Harness/` |
+| Linux (x64) | `Java-Harness-<版本>-linux-x64.AppImage`（支持应用内自动更新）或 `-linux-x64.deb` | `~/.config/Java Harness/` |
 
 > [!NOTE]
 > 安装包若未做代码签名：Windows 首次运行 SmartScreen 选择「仍要运行」；macOS 拖入应用程序后若提示无法验证，可在终端执行 `xattr -rd com.apple.quarantine "/Applications/Java Harness.app"`。
 
 ### 方式二：从源码构建运行
 
-**环境要求**
-
-- JDK 21（配置 `JAVA_HOME`）
-- Node.js 22.12+（推荐 24 LTS）与 npm
-- 无需单独安装 Maven（仓库自带 Maven Wrapper）
-
-**构建与启动**
+**环境要求：** JDK 21（配置 `JAVA_HOME`）、Node.js 22.12+（推荐 24 LTS）与 npm。无需单独安装 Maven，仓库自带 Maven Wrapper。
 
 ```bash
 git clone https://github.com/song782360037/java-harness.git
@@ -137,19 +177,19 @@ npm --prefix harness-web run build
 # 2. 打包包含前端资源的后端 JAR（Windows 下使用 .\mvnw.cmd）
 sh ./mvnw -B -ntp -Pweb clean verify
 
-# 3. 启动本地服务
-java -jar harness-server/target/harness-server-0.6.0.jar
+# 3. 启动本地服务（用通配符，避免版本号变了还要改命令）
+java -jar harness-server/target/harness-server-*.jar
 ```
 
 启动后在浏览器访问 <http://127.0.0.1:8080/>，数据默认写入启动目录下的 `data/`。
 
-### 首次配置
+### 首次配置：5 分钟上手
 
-1. 打开 **设置 → 模型与提供商**，添加模型提供商（API 地址与 Key）并配置模型。
-2. 点击 **新的任务**，在输入框底部选择项目工作区、模型与思考强度；或按 `Ctrl/Cmd+K` 快速打开命令面板。
-3. 在左侧栏进入 **Bot**、**流水线**、**记忆** 与 **自动化**，或在 **设置** 中启用 **桌面控制**（一键安装 `cua-driver` 并自检权限）、配置 **IM 渠道**、切换 **外观主题**、查看 **使用统计** 与开启 **局域网设备** 手机伴侣。
+1. **接模型：** 打开 **设置 → 模型与提供商**，添加模型提供商（API 地址与 Key）并配置模型。
+2. **开任务：** 点击 **新的任务**，在输入框底部选项目工作区、模型与思考强度；或按 `Ctrl/Cmd+K` 打开命令面板。
+3. **按需开启：** 在左侧栏进入 **Bot**、**流水线**、**记忆** 与 **自动化**；在 **设置** 中启用 **桌面控制**（一键安装 `cua-driver` 并自检权限）、配置 **IM 渠道**、切换 **外观主题**、查看 **使用统计**、开启 **局域网设备** 手机伴侣。
 
-开发模式（前后端分别热启动）与端口配置说明见 [使用与开发参考](docs/usage-and-development.md)。
+开发模式（前后端分别热启动）与端口配置见 [使用与开发参考](docs/usage-and-development.md)。
 
 ## 插件与扩展
 
@@ -157,15 +197,15 @@ java -jar harness-server/target/harness-server-0.6.0.jar
 
 | 扩展类型 | 用途 | 接入方式 |
 | --- | --- | --- |
-| **插件（Plugins）** | 将技能、命令与工具打包为可复用的团队工作流（如代码审查、架构理解、发布检查）。 | 从本地目录或 ZIP 压缩包安装。 |
-| **技能（Skills）** | 为特定工程任务注入方法论与规范（如根因分析、测试用例设计、技术文档），并支持一键导入 Bot 做法。 | 直接编写 Markdown 技能正文。 |
-| **连接器（MCP）** | 将外部 MCP 服务提供的工具接入对话，支持 `stdio` 与 Streamable HTTP。 | 配置本地命令行程序或远端 MCP 服务地址。 |
-| **外部智能体（ACP）** | 在对话、流水线岗位或 Bot 中委派任务给 Codex、Claude Code 或其他 ACP v1 智能体。 | 配置本地可信的 ACP v1 stdio 适配器。 |
+| **插件（Plugins）** | 将技能、命令与工具打包为可复用的团队工作流（如代码审查、架构理解、发布检查） | 从本地目录或 ZIP 安装 |
+| **技能（Skills）** | 为特定工程任务注入方法论与规范（如根因分析、测试用例设计、技术文档），支持一键导入 Bot 做法 | 直接编写 Markdown 技能正文 |
+| **连接器（MCP）** | 将外部 MCP 服务的工具接入对话，支持 `stdio` 与 Streamable HTTP | 配置本地命令行程序或远端 MCP 服务地址 |
+| **外部智能体（ACP）** | 在对话、流水线岗位或 Bot 中委派任务给 Codex、Claude Code 或其他 ACP v1 智能体 | 配置本地可信的 ACP v1 stdio 适配器 |
 
-在聊天输入框键入 `/` 可快速唤起插件命令与外部智能体。示例插件位于 [`examples/plugins`](examples/plugins)，详细说明见 [扩展使用与开发](docs/plugins.md) 与 [外部智能体（ACP）](docs/external-agents.md)。
+在聊天输入框键入 `/` 可快速唤起插件命令与外部智能体。示例插件在 [`examples/plugins`](examples/plugins)，详细说明见 [扩展使用与开发](docs/plugins.md) 与 [外部智能体（ACP）](docs/external-agents.md)。
 
 <details>
-<summary><strong>查看外部智能体（/claude、/codex）配置说明</strong></summary>
+  <summary><strong>查看外部智能体（/claude、/codex）配置说明</strong></summary>
 
 1. 安装对应的 ACP 适配器：[Codex ACP](https://github.com/agentclientprotocol/codex-acp) 或 [Claude Agent ACP](https://github.com/agentclientprotocol/claude-agent-acp)，并按上游文档完成本地认证。Java Harness 不安装适配器，也不转交自身模型 API Key。
 2. 打开 **设置 → 扩展 → 外部智能体**，添加对应预设（可保留命令名或指定绝对路径），点击 **测试连接** 验证 ACP 握手后启用保存。
@@ -203,6 +243,26 @@ java-harness/
 - 模型 API Key 与连接器凭据均在本地加密保存，不会回显。
 - 文件修改与命令规则属于尽力而为的工程防护，**不是操作系统级安全沙箱**；执行的命令仍具备当前系统账户权限，请勿在不信任的仓库中开启完全访问模式。
 - 服务重启后可完整回看历史记录与调用快照，但不会自动续跑中断任务或重放外部调用。
+
+## 常见问题
+
+**Q：一定要装 JDK 吗？**
+A：不用。下载桌面客户端就能直接用，内置精简 JRE。只有从源码构建才需要 JDK 21 和 Node.js 22.12+。
+
+**Q：我的代码和对话会上传到云端吗？**
+A：不会。主服务只监听 `127.0.0.1`，会话、记忆、凭据存在本机 H2 数据库。唯一会发出去的是你配置的模型提供商调用，取决于你选的模型服务。
+
+**Q：支持哪些模型？**
+A：任意兼容 OpenAI Chat Completions 接口的服务或本地模型网关，支持瞬态错误自动重试与思考强度调节。
+
+**Q：微信 / 飞书怎么接进来？**
+A：在 **设置** 里配置 IM 渠道，原生支持微信 ClawBot、企业微信、飞书、Telegram、QQ，双向收发，凭据加密存在本机。
+
+**Q：手机能用吗？**
+A：能。按需开启局域网手机伴侣（端口 `4317`），同一 Wi-Fi 下扫码 + 4 位配对码，就能在手机上看 Bot 团队、收发消息、打开小程序。默认是关闭的。
+
+**Q：改错了能回退吗？**
+A：能。支持按会话的 Git Worktree 隔离开发，也支持从任意历史检查点分叉或回退，并按逆序还原之后的文件改动。
 
 ## 文档导航
 
