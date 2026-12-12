@@ -198,14 +198,55 @@ class ToolLoopTest {
     }
 
     @Test
-    void budgetPreventsAnotherModelCall() throws Exception {
-        var model = model((request, cancel) -> new ModelTurn("", List.of(read("r" + request.step()))));
+    void budgetCompactsLargeResultsBeforeAnotherModelCall() throws Exception {
+        var model = model((request, cancel) ->
+                request.step() == 1 ? new ModelTurn("", List.of(read("r" + request.step()))) : answer());
         Files.writeString(directory.resolve("App.java"), "x".repeat(30000));
         try (var engine = engine(model, tools, 32, 4000)) {
             Run run = settled(submit(engine, store.createSession("budget").id()));
-            assertThat(run.status()).isEqualTo(RunStatus.FAILED);
-            assertThat(run.detail()).contains("上下文 token 容量");
-            assertThat(requests).hasSize(1);
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(requests).hasSize(2);
+            assertThat(requests.getLast().messages().getLast().content()).contains("已压缩", "read_tool_output");
+            assertThat(store.tools(run.id()).getFirst().output().length()).isGreaterThan(1024);
+            assertThat(requests.getLast().context().tokens()).isLessThan(3000);
+            ModelMessage.validate(store.conversation(run.id()), false);
+        }
+    }
+
+    @Test
+    void alternatingToolsAndFailedBatchesHaveBoundedRecovery() throws Exception {
+        writeLongFile();
+        for (boolean alternate : List.of(true, false)) {
+            var model = model((request, cancel) -> request.finalAnswerOnly()
+                    ? answer()
+                    : new ModelTurn(
+                            "",
+                            List.of(
+                                    alternate
+                                            ? readLine("r" + request.step(), 1 + request.step() % 2)
+                                            : new ToolCall("f" + request.step(), "missing" + request.step(), "{}"))));
+            try (var engine = engine(model, tools, 8, 32000)) {
+                Run run = settled(submit(engine, store.createSession("loop").id()));
+                assertThat(run.status()).isEqualTo(RunStatus.COMPLETED);
+                assertThat(store.tools(run.id())).hasSize(alternate ? 6 : 4);
+                assertThat(run.detail()).contains(alternate ? "交替" : "未成功");
+                assertThat(requests.getLast().finalAnswerOnly()).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void oversizedArgumentsForceEvidenceOnlyAnswerWithoutReplayingTools() {
+        var model = model((request, cancel) -> request.step() == 1
+                ? new ModelTurn(
+                        "", List.of(new ToolCall("huge", "read_file", "{\"path\":\"" + "x".repeat(18000) + "\"}")))
+                : answer());
+        try (var engine = engine(model, fixed(call -> "evidence"), 8, 4000)) {
+            Run run = settled(submit(engine, store.createSession("close").id()));
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(requests.getLast().finalAnswerOnly()).isTrue();
+            assertThat(requests.getLast().messages().getFirst().content()).contains("分析项目", "evidence");
+            assertThat(store.tools(run.id())).hasSize(1);
         }
     }
 
@@ -398,7 +439,7 @@ class ToolLoopTest {
     }
 
     @Test
-    void historyWithToolsIsDroppedAsAWholeAndOtherWorkspacesAreExcluded() throws Exception {
+    void oversizedToolHistoryKeepsTheQuestionAndAnswerButExcludesOtherWorkspaces() throws Exception {
         Files.writeString(directory.resolve("App.java"), "x".repeat(30000));
         String session = store.createSession("history").id();
         var model = model((request, cancel) -> request.step() == 1 ? new ModelTurn("", List.of(read("r"))) : answer());
@@ -407,8 +448,10 @@ class ToolLoopTest {
         }
         try (var engine = engine(model((request, cancel) -> answer()), tools, 8, 4000)) {
             Run run = settled(submit(engine, session));
-            assertThat(run.context().droppedTurns()).isEqualTo(1);
-            assertThat(store.modelRequest(run.id()).messages()).hasSize(1);
+            assertThat(run.context().droppedTurns()).isZero();
+            assertThat(store.modelRequest(run.id()).messages())
+                    .extracting(ModelMessage::content)
+                    .containsExactly("分析项目", "分析完成", "分析项目");
         }
         try (var engine = engine(model((request, cancel) -> answer()), WorkspaceTools.disabled(), 8, 32000)) {
             Run run = settled(submit(engine, session));

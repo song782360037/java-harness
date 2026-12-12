@@ -46,7 +46,9 @@ final class JdbcRunRecordStore {
                 """
                 SELECT COALESCE(SUM(s.input_tokens),0) i, COALESCE(SUM(s.output_tokens),0) o,
                        COALESCE(SUM(s.cached_tokens),0) c, COALESCE(SUM(s.generation_millis),0) d
-                FROM harness_step s JOIN harness_run r ON r.id=s.run_id
+                FROM (SELECT run_id,input_tokens,output_tokens,cached_tokens,generation_millis FROM harness_step
+                      UNION ALL SELECT run_id,input_tokens,output_tokens,cached_tokens,generation_millis FROM harness_usage_ledger WHERE step<0) s
+                JOIN harness_run r ON r.id=s.run_id
                 WHERE r.session_id=? AND s.input_tokens IS NOT NULL
                 """,
                 (rs, row) -> new long[] {rs.getLong("i"), rs.getLong("o"), rs.getLong("c"), rs.getLong("d")},
@@ -340,22 +342,24 @@ final class JdbcRunRecordStore {
         tx.executeWithoutResult(status -> {
             Run run = runLookup.apply(runId);
             if (run.status() != RunStatus.RUNNING) throw new HarnessException("CONFLICT", "任务已停止接收输出");
-            int updated = jdbc.update(
-                    """
+            if (step > 0) {
+                int updated = jdbc.update(
+                        """
                     UPDATE harness_step SET input_tokens=?,output_tokens=?,cached_tokens=?,generation_millis=?
                     WHERE run_id=? AND step=?
                     """,
-                    usage.inputTokens(),
-                    usage.outputTokens(),
-                    usage.cachedTokens(),
-                    usage.durationMillis(),
-                    runId,
-                    step);
-            if (updated == 0) throw new HarnessException("CONFLICT", "模型步骤不存在");
+                        usage.inputTokens(),
+                        usage.outputTokens(),
+                        usage.cachedTokens(),
+                        usage.durationMillis(),
+                        runId,
+                        step);
+                if (updated == 0) throw new HarnessException("CONFLICT", "模型步骤不存在");
+            }
             jdbc.update(
                     """
-                    MERGE INTO harness_usage_ledger(run_id,step,provider,model,input_tokens,output_tokens,cached_tokens,recorded_at)
-                    KEY(run_id,step) VALUES (?,?,?,?,?,?,?,?)
+                    MERGE INTO harness_usage_ledger(run_id,step,provider,model,input_tokens,output_tokens,cached_tokens,generation_millis,recorded_at)
+                    KEY(run_id,step) VALUES (?,?,?,?,?,?,?,?,?)
                     """,
                     runId,
                     step,
@@ -364,6 +368,7 @@ final class JdbcRunRecordStore {
                     usage.inputTokens(),
                     usage.outputTokens(),
                     usage.cachedTokens(),
+                    usage.durationMillis(),
                     JdbcSessionStore.now());
             // Clients refetch the snapshot; the event only signals a change.
             events.append(run.sessionId(), runId, "USAGE", null, "");

@@ -447,7 +447,14 @@ public final class JdbcSessionStore implements SessionStore {
 
     @Override
     public synchronized void recordUsage(String runId, int step, ModelUsage usage) {
+        if (step <= 0) throw new IllegalArgumentException("Invalid model step");
         records.recordUsage(runId, step, usage, this::run, this::appendEvent);
+    }
+
+    @Override
+    public synchronized void recordCompactionUsage(String runId, int chunk, ModelUsage usage) {
+        if (chunk <= 0) throw new IllegalArgumentException("Invalid summary chunk");
+        records.recordUsage(runId, -chunk, usage, this::run, this::appendEvent);
     }
 
     @Override

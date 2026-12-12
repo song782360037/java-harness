@@ -327,6 +327,8 @@ public final class DefaultAgentEngine implements AgentEngine {
             // During backoff a stored summary is still reused; only new summaries are skipped.
             ConversationContext.Compaction compaction = shared == null ? (previous, turns, maxTokens) -> null : null;
             if (shared == null && !backoff) {
+                String owner = run.id();
+                var chunk = new java.util.concurrent.atomic.AtomicInteger();
                 var compactor = new ContextCompactor(
                         resources.model(),
                         run.model(),
@@ -334,7 +336,13 @@ public final class DefaultAgentEngine implements AgentEngine {
                         configuration.contextWindowTokens(),
                         configuration.maxOutputTokens(),
                         workers,
-                        Math.min(COMPACTION_TIMEOUT_NANOS, (deadlineNanos - System.nanoTime()) / 4));
+                        Math.min(COMPACTION_TIMEOUT_NANOS, (deadlineNanos - System.nanoTime()) / 4),
+                        usage -> {
+                            synchronized (this) {
+                                if (task.stopReason == null && tasks.get(owner) == task)
+                                    store.recordCompactionUsage(owner, chunk.incrementAndGet(), usage);
+                            }
+                        });
                 compaction = (previous, turns, maxTokens) -> {
                     String summary = compactor.summarize(previous, turns, maxTokens);
                     if (summary == null || summary.isBlank()) {

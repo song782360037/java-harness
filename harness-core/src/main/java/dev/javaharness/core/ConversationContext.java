@@ -93,6 +93,16 @@ public final class ConversationContext {
         if (promptTokens > maxTokens) throw new IllegalArgumentException("Current input exceeds context budget");
         int available = maxTokens - promptTokens;
         int first = suffix(turns, available, 0);
+        if (first > 0 && first == turns.size() && turns.getLast().size() > 2) {
+            var newest = turns.getLast();
+            var pair = List.of(newest.getFirst(), newest.getLast());
+            if (budget.messages(pair) <= available) {
+                turns = new ArrayList<>(turns);
+                turns.set(first - 1, pair);
+                history = new History(current, history.eligible(), turns, history.excluded());
+                first = suffix(turns, available, 0);
+            }
+        }
         if (first == 0 || compaction == null) return new Result(request(history, first, null, 0), null);
         int covered = covered(history.eligible(), stored);
         if (covered > 0) {

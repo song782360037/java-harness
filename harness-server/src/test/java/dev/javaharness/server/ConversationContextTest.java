@@ -45,6 +45,16 @@ class ConversationContextTest {
 
     private final ModelProvider model = new ModelProvider() {
         @Override
+        public dev.javaharness.spi.model.ModelTurn complete(
+                ModelRequest request, Cancellation cancellation, Consumer<String> text) throws Exception {
+            var turn = ModelProvider.super.complete(request, cancellation, text);
+            return request.instructions().equals(ContextCompactor.INSTRUCTIONS)
+                    ? new dev.javaharness.spi.model.ModelTurn(
+                            turn.text(), turn.calls(), new dev.javaharness.spi.model.ModelUsage(321, 12, 4, 10))
+                    : turn;
+        }
+
+        @Override
         public ModelInfo info() {
             return REAL;
         }
@@ -212,6 +222,11 @@ class ConversationContextTest {
 
             Run second = submit(engine, session, "再问");
             assertThat(compactions).hasSize(1);
+            assertThat(store.snapshot(session).usage().inputTokens()).isEqualTo(321);
+            assertThat(store.snapshot(session).usage().durationMillis()).isEqualTo(10);
+            assertThat(store.snapshot(session).usage().lastInputTokens()).isZero();
+            assertThat(store.steps(first.id())).hasSize(1);
+            assertThat(store.usageSince(java.time.Instant.EPOCH)).hasSize(1);
             assertThat(second.context().compactedTurns()).isEqualTo(context.compactedTurns());
             assertThat(store.modelRequest(second.id()).messages().getFirst().content())
                     .contains("摘要v1");
@@ -251,8 +266,7 @@ class ConversationContextTest {
                     .startsWith("<earlier_conversation_summary>")
                     .contains("全部摘要")
                     .endsWith("大问题");
-            assertThat(messages.getLast().content())
-                    .isEqualTo("<retrieved_memory>记忆</retrieved_memory>\n追问");
+            assertThat(messages.getLast().content()).isEqualTo("<retrieved_memory>记忆</retrieved_memory>\n追问");
         }
     }
 

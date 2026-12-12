@@ -262,7 +262,7 @@ class UsageStatisticsTest {
     @Test
     void statisticsMergeSourcesByModelAndZeroFilledDays() throws Exception {
         jdbc.update(
-                "INSERT INTO harness_usage_ledger VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO harness_usage_ledger(run_id,step,provider,model,input_tokens,output_tokens,cached_tokens,recorded_at) VALUES (?,?,?,?,?,?,?,?)",
                 "r1",
                 1,
                 "openai-compatible",
@@ -272,7 +272,7 @@ class UsageStatisticsTest {
                 200,
                 now.atOffset(ZoneOffset.UTC));
         jdbc.update(
-                "INSERT INTO harness_usage_ledger VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO harness_usage_ledger(run_id,step,provider,model,input_tokens,output_tokens,cached_tokens,recorded_at) VALUES (?,?,?,?,?,?,?,?)",
                 "r0",
                 1,
                 "openai-compatible",

@@ -24,6 +24,49 @@ class TokenBudgetAndContextTest {
     private static final TokenCounter CHAR_COUNTER = text -> text == null ? 0 : text.length();
 
     @Test
+    void projectedContextKeepsPairedRecentCallsAndTaskEvidence() {
+        var messages = new java.util.ArrayList<ModelMessage>();
+        messages.add(new ModelMessage("user", "old"));
+        messages.add(new ModelMessage("assistant", "history"));
+        messages.add(new ModelMessage("user", "goal"));
+        for (int index = 0; index < 18; index++) {
+            var call = new ToolCall("id" + index, index == 0 ? "propose_file_change" : "read_file", "{}");
+            messages.add(new ModelMessage("assistant", "", List.of(call), null));
+            messages.add(new ModelMessage(
+                    "tool", index == 0 ? "已写入 A.java" : "row" + index + "x".repeat(240), List.of(), call.id()));
+        }
+        var budget = new TokenBudget(CHAR_COUNTER);
+        var view = WorkingContext.fit(messages, 2, budget, 1600, true);
+        ModelMessage.validate(view.messages(), true);
+        assertEquals(1, view.dropped());
+        assertTrue(budget.messages(view.messages()) <= 1600);
+        assertTrue(view.messages().getFirst().content().endsWith("goal"));
+        assertTrue(view.messages().getFirst().content().contains("已写入 A.java"));
+        assertEquals(messages.getLast(), view.messages().getLast());
+        assertEquals(39, messages.size());
+    }
+
+    @Test
+    void latestObservationWinsOverOldCallsAndOptionalSummary() {
+        var budget = new TokenBudget(CHAR_COUNTER);
+        var user = new ModelMessage("user", "goal");
+        var recent = new ModelMessage("assistant", "", List.of(new ToolCall("b", "observe", "{}")), null);
+        var image = new ModelMessage(
+                "tool", "{}", List.of(), "b", List.of(new ModelImage("shot.png", "image/png", "AA==")));
+        var required = List.of(user, recent, image);
+        var input = List.of(
+                user,
+                new ModelMessage("assistant", "", List.of(new ToolCall("a", "read_file", "{}")), null),
+                new ModelMessage("tool", "x".repeat(5000), List.of(), "a"),
+                recent,
+                image);
+        assertEquals(
+                required,
+                WorkingContext.fit(input, 0, budget, budget.messages(required) + 1, true)
+                        .messages());
+    }
+
+    @Test
     void tokenBudgetCountsMessagesToolsAndImagesConservatively() {
         var budget = new TokenBudget(CHAR_COUNTER);
         var plain = new ModelMessage("user", "hello");

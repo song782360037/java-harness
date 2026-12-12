@@ -4,6 +4,7 @@ import dev.javaharness.spi.model.ContextSummary;
 import dev.javaharness.spi.model.ModelMessage;
 import dev.javaharness.spi.model.ModelProvider;
 import dev.javaharness.spi.model.ModelRequest;
+import dev.javaharness.spi.model.ModelUsage;
 import dev.javaharness.spi.model.TokenCounter;
 import dev.javaharness.spi.tool.ToolCall;
 import java.util.List;
@@ -36,6 +37,7 @@ public final class ContextCompactor implements ConversationContext.Compaction {
     private final int inputTokens;
     private final ExecutorService workers;
     private final long timeoutNanos;
+    private final java.util.function.Consumer<ModelUsage> usage;
 
     ContextCompactor(
             ModelProvider model,
@@ -44,7 +46,9 @@ public final class ContextCompactor implements ConversationContext.Compaction {
             int contextWindowTokens,
             int maxOutputTokens,
             ExecutorService workers,
-            long timeoutNanos) {
+            long timeoutNanos,
+            java.util.function.Consumer<ModelUsage> usage) {
+        this.usage = usage;
         this.model = model;
         this.modelName = modelName;
         this.counter = counter;
@@ -139,6 +143,7 @@ public final class ContextCompactor implements ConversationContext.Compaction {
                     if (System.nanoTime() > deadline) throw new InterruptedException("compaction timed out");
                 },
                 text -> {});
+        if (turn.usage() != null) usage.accept(turn.usage());
         return turn.calls().isEmpty() ? turn.text() : null;
     }
 

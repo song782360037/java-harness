@@ -16,12 +16,19 @@ public final class TokenBudget {
     public static final int IMAGE_TOKENS = 1600;
 
     private final TokenCounter counter;
+    private final Map<ModelMessage, Integer> estimates =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     public TokenBudget(TokenCounter counter) {
         this.counter = counter;
     }
 
     public int message(ModelMessage message) {
+        return estimates.computeIfAbsent(message, this::estimate);
+    }
+
+    /** Immutable messages recur on every step; discarded projections must not pin screenshots. */
+    private int estimate(ModelMessage message) {
         int tokens = MESSAGE_OVERHEAD + counter.count(message.role()) + counter.count(message.content());
         for (ToolCall call : message.toolCalls()) {
             tokens += TOOL_OVERHEAD

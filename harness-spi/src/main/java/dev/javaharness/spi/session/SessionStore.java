@@ -101,6 +101,9 @@ public interface SessionStore {
     void appendReasoning(String runId, int step, String text);
     /** Record the provider-reported usage of a running step. */
     void recordUsage(String runId, int step, ModelUsage usage);
+
+    /** Auxiliary summary requests do not create conversation steps. */
+    default void recordCompactionUsage(String runId, int chunk, ModelUsage usage) {}
     /** Ledger entries recorded at or after the instant, including those of deleted sessions. */
     List<UsageEntry> usageSince(Instant from);
     /** Steps recorded since request snapshots began; empty for legacy runs. */
