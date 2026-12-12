@@ -132,8 +132,9 @@ final class JdbcRunRecordStore {
                         run.id(),
                         JdbcSessionStore.encode(withoutImageData(request)));
             } else {
-                var prior = modelRequests(run.id(), runLookup);
-                if (prior.size() != request.step() - 1) throw new HarnessException("CONFLICT", "模型步骤不连续");
+                int last = jdbc.queryForObject(
+                        "SELECT COALESCE(MAX(step),0) FROM harness_step WHERE run_id=?", Integer.class, run.id());
+                if (last != request.step() - 1) throw new HarnessException("CONFLICT", "模型步骤不连续");
                 jdbc.update(
                         "INSERT INTO harness_model_step(run_id,step,request_json) VALUES (?,?,?)",
                         run.id(),

@@ -281,6 +281,25 @@ class ComposerApiIntegrationTest {
         assertThat(retried.statusCode()).isEqualTo(200);
         assertThat(json.readTree(retried.body()).get("id").asText()).isEqualTo(runId);
 
+        String extra = json.readTree(upload("b.png", PNG).body()).get("id").asText();
+        var changed = new java.util.HashMap<>(body);
+        changed.put("attachmentIds", List.of(extra));
+        assertThat(post("/sessions/" + session + "/runs", changed).statusCode()).isEqualTo(409);
+        changed.remove("mentions");
+        changed.put("attachmentIds", List.of(imageId));
+        assertThat(post("/sessions/" + session + "/runs", changed).statusCode()).isEqualTo(409);
+        assertThat(post(
+                                "/sessions/" + session(null) + "/runs",
+                                Map.of(
+                                        "requestId",
+                                        UUID.randomUUID().toString(),
+                                        "prompt",
+                                        "新任务",
+                                        "attachmentIds",
+                                        List.of(extra)))
+                        .statusCode())
+                .isEqualTo(202);
+
         // An attachment sent in one session cannot be reused in another.
         String other = session(null);
         var reused = post(

@@ -514,6 +514,40 @@ class ToolLoopTest {
     }
 
     @Test
+    void blankTurnsRetryOnceAndNeverCompleteWithoutText() {
+        var blank = new ModelTurn("  ", List.of());
+        try (var engine = engine(model((request, cancel) -> request.step() == 1 ? blank : answer()), tools, 8, 32000)) {
+            var run = settled(submit(engine, store.createSession("recover").id()));
+            assertThat(run.status()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(store.conversation(run.id())).hasSize(2);
+            assertThat(run.output()).isEqualTo(answer().text());
+        }
+        try (var engine = engine(model((request, cancel) -> blank), tools, 8, 32000)) {
+            var run = settled(submit(engine, store.createSession("empty").id()));
+            assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+            assertThat(store.modelRequests(run.id())).hasSize(2);
+        }
+    }
+
+    @Test
+    void intermittentRereadsAndFreshCallsDoNotStopTheBatch() throws Exception {
+        writeLongFile();
+        var model = model((request, cancel) -> switch (request.step()) {
+            case 1, 3 -> new ModelTurn("", List.of(read("r" + request.step())));
+            case 2, 4 -> new ModelTurn("", List.of(readLine("line" + request.step(), request.step())));
+            case 5 -> new ModelTurn("", List.of(read("again"), readLine("fresh", 9)));
+            default -> answer();
+        });
+        try (var engine = engine(model, tools, 8, 32000)) {
+            Run run = settled(submit(engine, store.createSession("progress").id()));
+            assertThat(store.tools(run.id()))
+                    .hasSize(6)
+                    .allMatch(tool -> tool.status().equals("COMPLETED"));
+            assertThat(requests).noneMatch(ModelRequest::finalAnswerOnly);
+        }
+    }
+
+    @Test
     void repeatedIdenticalCallsAndResultsStopToolsAndRequestAFinalAnswer() {
         var model = model((request, cancel) ->
                 request.finalAnswerOnly() ? answer() : new ModelTurn("", List.of(read("r" + request.step()))));

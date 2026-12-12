@@ -359,7 +359,12 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                 "",
                 ""));
         String prompt = BotMessageSupport.buildUserPrompt(text, quoteSeq, quotePreview, combinedNote);
-        startChatTurnLocked(bot, prompt, prepared.runInput(), ids, fromLan);
+        try {
+            startChatTurnLocked(bot, prompt, prepared.runInput(), fromLan);
+        } catch (RuntimeException error) {
+            if (!activeChats.containsKey(botId)) writeVoid(() -> store.discardUnsubmitted(botId,entry.seq()));
+            throw error;
+        }
         return new PostResult(false, entry, null);
     }
 
@@ -857,8 +862,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
         silenceMonitor.checkRuns(activeChatRunIds, activeTaskRunIds, externalAgents);
     }
 
-    private void startChatTurnLocked(
-            Bot bot, String prompt, RunInput runInput, List<String> attachmentIds, boolean fromLan) {
+    private void startChatTurnLocked(Bot bot, String prompt, RunInput runInput, boolean fromLan) {
         ResolvedModel resolved = resolveModel(bot.chatProfileId(), bot.chatReasoningEffort());
         RunInput effectiveInput = runInput == null ? RunInput.EMPTY : runInput;
         var submission = engine.submit(
@@ -869,9 +873,6 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                 resolved.selection(),
                 ApprovalMode.MANUAL,
                 effectiveInput);
-        if (composerInputs != null && attachmentIds != null && !attachmentIds.isEmpty()) {
-            composerInputs.bind(submission.run().id(), attachmentIds);
-        }
         activeChats.put(
                 bot.id(),
                 new ActiveChat(
@@ -1030,7 +1031,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                         ""));
                 String nextPrompt =
                         BotMessageSupport.buildUserPrompt(merged, quoteSeq, quotePreview, prepared.libraryNote());
-                startChatTurnLocked(currentBot, nextPrompt, prepared.runInput(), mergedIds, queuedFromLan);
+                startChatTurnLocked(currentBot, nextPrompt, prepared.runInput(), queuedFromLan);
             }
         }
         if (run.status() == RunStatus.COMPLETED) {
@@ -1169,7 +1170,7 @@ public final class BotOrchestrator implements BotChatTools.Actions, AutoCloseabl
                                     Instant.now()));
                 } else {
                     try {
-                        startChatTurnLocked(origin, synthesisPrompt, RunInput.EMPTY, List.of(), false);
+                        startChatTurnLocked(origin, synthesisPrompt, RunInput.EMPTY, false);
                     } catch (RuntimeException error) {
                         log.warn("Could not trigger synthesis turn on {}", origin.id(), error);
                     }

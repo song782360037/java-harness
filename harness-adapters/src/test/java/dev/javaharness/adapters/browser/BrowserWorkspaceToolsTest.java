@@ -3,10 +3,39 @@ package dev.javaharness.adapters.browser;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.javaharness.spi.HarnessException;
+import dev.javaharness.spi.model.ModelProvider;
+import dev.javaharness.spi.tool.ToolCall;
+import dev.javaharness.spi.tool.ToolDefinition;
+import dev.javaharness.spi.workspace.WorkspaceTools;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class BrowserWorkspaceToolsTest {
+    @Test
+    void invalidArgumentsReturnRecoverableErrorsAndToolsRespectCapacity() throws Exception {
+        var local = new WorkspaceTools() {
+            public String workspace() {
+                return "";
+            }
+
+            public List<ToolDefinition> definitions() {
+                return java.util.stream.IntStream.range(0, 121)
+                        .mapToObj(index -> new ToolDefinition("tool" + index, "read", java.util.Map.of()))
+                        .toList();
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancellation) {
+                throw new AssertionError();
+            }
+        };
+        var tools = new BrowserWorkspaceTools(local, null, null, null, null, BrowserControlSettings::defaults, "test");
+        assertEquals(128, tools.definitions().size());
+        for (String args : List.of("{", "[]", "null", "")) {
+            var result = tools.execute(new ToolCall("test", "browser_tabs", args), ModelProvider.Cancellation.NONE);
+            assertFalse(result.success());
+        }
+    }
+
     @Test
     void urlValidationAllowsHttpHttpsLocalhostAndFileWhileBlockingInternalSchemes() {
         assertDoesNotThrow(() -> BrowserWorkspaceTools.validateUrl("https://example.com/docs"));

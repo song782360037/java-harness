@@ -352,7 +352,10 @@ class RuntimeTest {
     void failedCancellationSettlementUsesAnAllowedTerminalState() throws Exception {
         var entered = new CountDownLatch(1);
         TestModelProvider model = (request, cancellation, text) -> {
-            if (entered.getCount() == 0) return;
+            if (entered.getCount() == 0) {
+                text.accept("后续任务正常完成");
+                return;
+            }
             entered.countDown();
             new CountDownLatch(1).await();
         };

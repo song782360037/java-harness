@@ -207,7 +207,15 @@ public final class ComposerInputService {
                     .append("\n</attachment>\n");
         }
         block.append("</attached_context>\n\n");
-        return new RunInput(block.toString(), images);
+        return new RunInput(block.toString(), images, identity(references, ids), ids);
+    }
+
+    /** Preserve first-occurrence order; the file contents may change after submission. */
+    public static String identity(List<Mention> mentions, List<String> attachmentIds) {
+        var references = mentions == null ? List.of() : List.copyOf(new LinkedHashSet<>(mentions));
+        var ids = attachmentIds == null ? List.of() : List.copyOf(new LinkedHashSet<>(attachmentIds));
+        if (references.isEmpty() && ids.isEmpty()) return "";
+        return JSON.valueToTree(List.of(references, ids)).toString();
     }
 
     /** 提交创建运行后绑定附件；重试返回已有运行时附件已经绑定。 */

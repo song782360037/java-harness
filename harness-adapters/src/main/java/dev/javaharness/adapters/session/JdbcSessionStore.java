@@ -13,6 +13,7 @@ import dev.javaharness.spi.model.ModelUsage;
 import dev.javaharness.spi.run.ApprovalMode;
 import dev.javaharness.spi.run.Run;
 import dev.javaharness.spi.run.RunEvent;
+import dev.javaharness.spi.run.RunInput;
 import dev.javaharness.spi.run.RunStatus;
 import dev.javaharness.spi.run.RunStep;
 import dev.javaharness.spi.run.SubagentRun;
@@ -321,7 +322,7 @@ public final class JdbcSessionStore implements SessionStore {
     public synchronized SessionSnapshot snapshot(String sessionId) {
         Session session = session(sessionId);
         var runs = jdbc.query(
-                "SELECT * FROM harness_run WHERE session_id=? AND parent_run_id IS NULL ORDER BY created_at,id",
+                "SELECT * FROM harness_run WHERE session_id=? AND parent_run_id IS NULL " + BY_QUEUED,
                 RUN_MAPPER,
                 sessionId);
         var subagents = jdbc.query(
@@ -476,6 +477,17 @@ public final class JdbcSessionStore implements SessionStore {
     @Override
     public synchronized Submission retry(
             String sessionId, String requestId, String prompt, String scenario, ModelSelection requested) {
+        return retry(sessionId, requestId, prompt, scenario, requested, "");
+    }
+
+    @Override
+    public synchronized Submission retry(
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            ModelSelection requested,
+            String identity) {
         session(sessionId);
         try {
             if (!UUID.fromString(requestId).toString().equals(requestId)) throw new IllegalArgumentException();
@@ -498,6 +510,10 @@ public final class JdbcSessionStore implements SessionStore {
             if (!run.prompt().equals(prompt) || !run.scenario().equals(scenario) || !requested.equals(priorSelection)) {
                 throw new HarnessException("CONFLICT", "相同 requestId 不能用于不同输入、模型或思考强度");
             }
+            String saved =
+                    jdbc.queryForObject("SELECT input_identity FROM harness_run WHERE id=?", String.class, run.id());
+            if (saved != null && !saved.equals(identity))
+                throw new HarnessException("CONFLICT", "相同 requestId 不能更换引用或附件");
             return new Submission(run, false);
         }
         return null;
@@ -539,7 +555,32 @@ public final class JdbcSessionStore implements SessionStore {
             ModelSelection selected,
             String extensions,
             ApprovalMode approvalMode) {
-        var retry = retry(sessionId, requestId, prompt, scenario, requested);
+        return submit(
+                sessionId,
+                requestId,
+                prompt,
+                scenario,
+                model,
+                requested,
+                selected,
+                extensions,
+                approvalMode,
+                RunInput.EMPTY);
+    }
+
+    @Override
+    public synchronized Submission submit(
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            ModelInfo model,
+            ModelSelection requested,
+            ModelSelection selected,
+            String extensions,
+            ApprovalMode approvalMode,
+            RunInput input) {
+        var retry = retry(sessionId, requestId, prompt, scenario, requested, input.identity());
         if (retry != null) return retry;
         return tx.execute(status -> {
             boolean external = scenario.equals("ACP");
@@ -574,6 +615,22 @@ public final class JdbcSessionStore implements SessionStore {
                     extensions,
                     mode,
                     session(sessionId).workspaceId());
+            jdbc.update("UPDATE harness_run SET input_identity=? WHERE id=?", input.identity(), id);
+            for (int index = 0; index < input.attachmentIds().size(); index++) {
+                String attachment = input.attachmentIds().get(index);
+                int bound = jdbc.update(
+                        "UPDATE harness_attachment SET run_id=?, ordinal=? WHERE id=? AND run_id IS NULL",
+                        id,
+                        index,
+                        attachment);
+                if (bound == 0
+                        && jdbc.queryForObject(
+                                        "SELECT COUNT(*) FROM harness_attachment a JOIN harness_run r ON a.run_id=r.id WHERE a.id=? AND r.session_id=?",
+                                        Integer.class,
+                                        attachment,
+                                        sessionId)
+                                != 1) throw new HarnessException("CONFLICT", "附件已失效或已被其他会话使用");
+            }
             if (external) jdbc.update("UPDATE harness_session SET active_run_id=? WHERE id=?", id, sessionId);
             else
                 jdbc.update(

@@ -31,6 +31,8 @@ EventController → 按 seq 读取数据库事件 → SSE
 
 ## 状态与停止
 
+V45 起，普通会话重复提交还要匹配按首次出现顺序去重的引用和附件 ID；绑定附件与创建 Run 在同一事务完成。旧记录缺少输入标识，只返回原结果，不重新绑定。无工具调用且正文为空时仅补救一次，再次为空则失败。正文首段即时发送，后续按大小或时间合并，停止前刷新已接收内容。工具只能使用当步声明，连续无新增信息才收尾。
+
 ```text
 QUEUED → RUNNING → COMPLETED / FAILED
 QUEUED 或 RUNNING → CANCELLING → CANCELLED / TIMED_OUT

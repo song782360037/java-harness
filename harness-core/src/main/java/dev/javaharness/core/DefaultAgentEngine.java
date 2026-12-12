@@ -52,6 +52,15 @@ public final class DefaultAgentEngine implements AgentEngine {
     static final class Task {
         Thread thread;
         RunStatus stopReason;
+        final StringBuilder pendingText = new StringBuilder();
+
+        /** Called under the engine lock, before cancellation or at the end of a stream. */
+        void flushText(SessionStore store, String runId) {
+            if (pendingText.isEmpty()) return;
+            var pending = AgentLoopRunner.chunks(pendingText);
+            pendingText.setLength(0);
+            for (String chunk : pending) store.appendText(runId, chunk);
+        }
         // Subagent runs started by this task; stopping the task stops them first.
         final List<String> children = new ArrayList<>();
     }
@@ -159,7 +168,7 @@ public final class DefaultAgentEngine implements AgentEngine {
             RunInput input) {
         if (closed) throw new HarnessException("UNAVAILABLE", "服务正在停止");
         // A retried request id returns the existing run without capturing new configuration.
-        var retry = store.retry(sessionId, requestId, prompt, scenario, selection);
+        var retry = store.retry(sessionId, requestId, prompt, scenario, selection, input.identity());
         if (retry != null) return retry;
         RunConfiguration configuration = configurations.snapshot(selection);
         RunExtension extension;
@@ -178,7 +187,8 @@ public final class DefaultAgentEngine implements AgentEngine {
                         selection,
                         configuration.selection(),
                         extension.snapshot(),
-                        approvalMode);
+                        approvalMode,
+                        input);
                 if (submission.created()) extension.submitted(submission.run().id());
             } catch (RuntimeException error) {
                 extension.close();
@@ -214,6 +224,12 @@ public final class DefaultAgentEngine implements AgentEngine {
 
     synchronized void requestStop(String runId, Task task, RunStatus reason) {
         if (tasks.get(runId) != task || task.stopReason != null) return;
+        try {
+            task.flushText(store, runId);
+        } catch (RuntimeException error) {
+            System.getLogger(getClass().getName())
+                    .log(System.Logger.Level.WARNING, "Cannot flush pending text before stopping " + runId, error);
+        }
         store.transition(runId, RunStatus.CANCELLING, reason == RunStatus.TIMED_OUT ? "执行超时，等待收尾" : "正在停止");
         task.stopReason = reason;
         if (task.thread != null) task.thread.interrupt();

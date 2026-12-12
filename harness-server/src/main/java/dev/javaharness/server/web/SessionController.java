@@ -214,7 +214,13 @@ public class SessionController {
         String scenario = request.scenario() == null ? "NORMAL" : request.scenario();
         if (ExternalAgentRuns.SCENARIO.equals(scenario)) throw new HarnessException("INVALID", "请使用已配置的外部智能体别名");
         // An exact retry returns the existing run before re-reading mentioned files that may have changed since.
-        var retry = store.retry(id, request.requestId(), request.prompt(), scenario, selection);
+        var retry = store.retry(
+                id,
+                request.requestId(),
+                request.prompt(),
+                scenario,
+                selection,
+                ComposerInputService.identity(request.mentions(), request.attachmentIds()));
         var result = retry != null
                 ? retry
                 : engine.submit(
@@ -225,8 +231,6 @@ public class SessionController {
                         selection,
                         mode,
                         inputs.resolve(id, request.mentions(), request.attachmentIds()));
-        // Binding skips attachments already bound, so a retry also completes a binding an earlier attempt missed.
-        inputs.bind(result.run().id(), request.attachmentIds());
         // 首个任务创建成功即触发 AI 命名，与任务执行并行；占位标题用于识别用户是否已手动改名。
         if (result.created()) {
             var snapshot = store.snapshot(id);

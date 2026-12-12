@@ -100,6 +100,7 @@ public final class BrowserWorkspaceTools implements WorkspaceTools {
         var existingNames = new HashSet<String>();
         for (ToolDefinition def : existing) existingNames.add(def.name());
         for (ToolDefinition def : browserToolDefinitions()) {
+            if (existing.size() >= 128) break;
             if (existingNames.add(def.name())) existing.add(def);
         }
         return List.copyOf(existing);
@@ -119,8 +120,9 @@ public final class BrowserWorkspaceTools implements WorkspaceTools {
         if (!settings.enabled()) {
             return new Result(false, "内置浏览器当前已在设置中关闭，请先在「设置 → 内置浏览器」中启用。");
         }
-        JsonNode args = parseArgs(call.arguments());
         try {
+            JsonNode args = parseArgs(call.arguments());
+            if (args == null || !args.isObject()) return new Result(false, "工具参数必须是有效的 JSON 对象");
             return switch (call.name()) {
                 case TOOL_TABS -> handleTabs(runId, call, args, settings, cancellation);
                 case TOOL_NAVIGATE -> handleNavigate(runId, call, args, settings, cancellation);
@@ -620,7 +622,7 @@ public final class BrowserWorkspaceTools implements WorkspaceTools {
     }
 
     private JsonNode parseArgs(String raw) {
-        if (raw == null || raw.isBlank()) return json.createObjectNode();
+        if (raw == null || raw.isBlank()) throw new HarnessException("INVALID", "工具参数不能为空");
         try {
             return json.readTree(raw);
         } catch (Exception error) {

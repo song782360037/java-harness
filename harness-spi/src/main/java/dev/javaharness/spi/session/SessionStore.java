@@ -8,6 +8,7 @@ import dev.javaharness.spi.model.ModelUsage;
 import dev.javaharness.spi.run.ApprovalMode;
 import dev.javaharness.spi.run.Run;
 import dev.javaharness.spi.run.RunEvent;
+import dev.javaharness.spi.run.RunInput;
 import dev.javaharness.spi.run.RunStatus;
 import dev.javaharness.spi.run.RunStep;
 import dev.javaharness.spi.run.SubagentRun;
@@ -140,6 +141,32 @@ public interface SessionStore {
             ApprovalMode approvalMode) {
         return submit(sessionId, requestId, prompt, scenario, model, requested, selected, extensions);
     }
+    /** Persist input identity and attachment ownership in the submission transaction. */
+    default Submission submit(
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            ModelInfo model,
+            ModelSelection requested,
+            ModelSelection selected,
+            String extensions,
+            ApprovalMode mode,
+            RunInput input) {
+        return submit(sessionId, requestId, prompt, scenario, model, requested, selected, extensions, mode);
+    }
+
+    /** Compare references without reopening the files of a retried request. */
+    default Submission retry(
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            ModelSelection requested,
+            String identity) {
+        return retry(sessionId, requestId, prompt, scenario, requested);
+    }
+
     /** Notify clients that extension preparation or an external approval changed. */
     default void pluginsUpdated(String runId) {
         commandsUpdated(runId);

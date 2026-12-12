@@ -640,6 +640,12 @@ public final class BotStore {
         return entryBySeq(botId, nextSeq);
     }
 
+    /** Release the retry key only for a user message whose Run submission failed. */
+    public void discardUnsubmitted(String botId,long seq) {
+        jdbc.update("DELETE FROM harness_bot_entry WHERE bot_id=? AND seq=? AND kind='USER' AND run_id IS NULL",botId,seq);
+        bumpBotSeq(botId);
+    }
+
     public List<Entry> entries(String botId, int limit) {
         int capped = Math.max(1, Math.min(limit, 500));
         return jdbc.query(

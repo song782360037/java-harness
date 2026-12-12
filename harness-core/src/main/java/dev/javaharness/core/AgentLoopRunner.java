@@ -150,13 +150,6 @@ final class AgentLoopRunner {
         // With tools, keep up to 30 s (at most a fifth of the timeout) for a final tool-free answer.
         long finalReserveNanos = toolEnabled ? Math.min(Duration.ofSeconds(30).toNanos(), loop.timeoutNanos() / 5) : 0;
         String finalInstructions = loop.agent() == null ? loop.extensionInstructions() : toolset.instructions();
-        Consumer<String> onText = text -> {
-            synchronized (lock) {
-                if (task.stopReason == null && !Thread.currentThread().isInterrupted()) {
-                    store.appendText(runId, text);
-                }
-            }
-        };
         var messages = new ArrayList<>(loop.messages());
         int historySize = messages.size() - 1;
         var callIds = new HashSet<String>();
@@ -164,6 +157,7 @@ final class AgentLoopRunner {
         var repeats = new HashMap<String, Integer>();
         boolean finalRequest = false;
         boolean stalled = false;
+        boolean retryEmpty = false;
         for (int step = 1; ; step = Math.incrementExact(step)) {
             cancellation.check();
             pruneToolImages(messages, historySize + 1, loop.keepRecentToolImageSteps());
@@ -172,6 +166,7 @@ final class AgentLoopRunner {
                             + (stalled ? AgentInstructions.forStalledTools() : AgentInstructions.forFinalAnswer())
                     : toolset.instructions();
             List<ToolDefinition> requestTools = finalRequest ? List.of() : toolset.definitions();
+            if (retryEmpty) instructions += "\n上一步未返回正文。请给出非空文字回答；不要重复已经执行的操作。";
             int characters = instructions.length()
                     + messages.stream().mapToInt(ModelMessage::characters).sum();
             int tokens = budget.input(messages, instructions, requestTools);
@@ -228,7 +223,41 @@ final class AgentLoopRunner {
                 if (reasoning.length() >= 2048 || System.nanoTime() - flushedAt[0] >= 300_000_000L)
                     flushReasoning.run();
             };
-            ModelTurn turn = loop.model().complete(next, cancellation, onText, onReasoning);
+            long[] lastWrite = {0};
+            var leading = new StringBuilder();
+            ModelTurn turn;
+            try {
+                turn = loop.model()
+                        .complete(
+                                next,
+                                cancellation,
+                                text -> {
+                                    synchronized (lock) {
+                                        if (task.stopReason != null
+                                                || Thread.currentThread().isInterrupted()) return;
+                                        if (lastWrite[0] == 0 && text.isBlank()) {
+                                            leading.append(text);
+                                            return;
+                                        }
+                                        if (!leading.isEmpty()) {
+                                            task.pendingText.append(leading);
+                                            leading.setLength(0);
+                                        }
+                                        task.pendingText.append(text);
+                                        if (lastWrite[0] == 0
+                                                || task.pendingText.length() >= 2048
+                                                || System.nanoTime() - lastWrite[0] >= 80_000_000L) {
+                                            task.flushText(store, runId);
+                                            lastWrite[0] = System.nanoTime();
+                                        }
+                                    }
+                                },
+                                onReasoning);
+            } finally {
+                synchronized (lock) {
+                    if (task.stopReason == null) task.flushText(store, runId);
+                }
+            }
             // A failed stream may lose its last unflushed slice; reasoning is display-only.
             flushReasoning.run();
             cancellation.check();
@@ -237,6 +266,12 @@ final class AgentLoopRunner {
                     cancellation.check();
                     store.recordUsage(runId, step, turn.usage());
                 }
+            if (turn.calls().isEmpty() && turn.text().isBlank()) {
+                if (retryEmpty) throw new ModelException("模型连续两次未返回有效回答");
+                retryEmpty = true;
+                continue;
+            }
+            retryEmpty = false;
             messages.add(new ModelMessage("assistant", turn.text(), turn.calls(), null));
             if (turn.calls().isEmpty()) {
                 String detail =
@@ -271,6 +306,7 @@ final class AgentLoopRunner {
             boolean timeExhausted = toolEnabled && deadlineNanos - System.nanoTime() <= finalReserveNanos;
             // Duplicates inside one response count once, so stopping always follows an earlier warning.
             var stepFingerprints = new HashSet<String>();
+            ToolCall repeated = null;
             var outcomes = new ToolOutcome[turn.calls().size()];
             // Delegations start in place and run alongside the rest of the batch; their results join in order.
             var delegations = new LinkedHashMap<Integer, Future<WorkspaceTools.Result>>();
@@ -283,7 +319,9 @@ final class AgentLoopRunner {
                         timeExhausted = true;
                     String skipped = timeExhausted
                             ? "剩余时间不足以继续执行工具，本调用未执行；请基于已有证据生成收尾回答。"
-                            : stalled
+                            : repeated != null
+                                            && repeated.name().equals(call.name())
+                                            && repeated.arguments().equals(call.arguments())
                                     ? "已检测到重复的工具调用且结果无变化，本调用未执行；请基于已有证据生成收尾回答。"
                                     : index >= maxToolsPerRequest
                                             ? "本模型配置单次最多执行 " + maxToolsPerRequest
@@ -308,7 +346,11 @@ final class AgentLoopRunner {
                         store.updateTool(runId, call.id(), "RUNNING", "");
                     }
                     // A refused call is recorded as started and failed, so the timeline shows when it was stopped.
-                    String refused = refusal(runId, call);
+                    repeated = null;
+                    String refused =
+                            requestTools.stream().noneMatch(tool -> tool.name().equals(call.name()))
+                                    ? "本步骤不能使用未声明的工具：" + call.name()
+                                    : refusal(runId, call);
                     if (refused != null) {
                         synchronized (lock) {
                             cancellation.check();
@@ -330,7 +372,7 @@ final class AgentLoopRunner {
                                     cancellation);
                     if (finishTool(
                             runId, call, result, spill, stepFingerprints, repeats, outcomes, index, cancellation))
-                        stalled = true;
+                        repeated = call;
                 }
                 for (var delegation : delegations.entrySet()) {
                     ToolCall call = turn.calls().get(delegation.getKey());
@@ -349,7 +391,7 @@ final class AgentLoopRunner {
                             repeats,
                             outcomes,
                             delegation.getKey(),
-                            cancellation)) stalled = true;
+                            cancellation)) repeated = call;
                 }
             } finally {
                 if (delegations.values().stream().anyMatch(future -> !future.isDone())) subagents.stopChildren(task);
@@ -366,6 +408,8 @@ final class AgentLoopRunner {
                         turn.calls().get(index).id(),
                         toolOutcome.images()));
             }
+            repeats.keySet().retainAll(stepFingerprints);
+            stalled = !repeats.isEmpty() && repeats.values().stream().allMatch(count -> count >= 3);
             if (timeExhausted || stalled) finalRequest = true;
         }
     }
@@ -470,8 +514,6 @@ final class AgentLoopRunner {
             store.updateTool(runId, call.id(), result.success() ? "COMPLETED" : "FAILED", result.output());
         }
         String visible = spill ? ToolOutputs.forModel(call.id(), result.output()) : result.output();
-        // Counts are never reset: a changed workspace changes the result, so only calls that
-        // learn nothing new repeat. Polling an unchanged status three times also ends tool use.
         String fingerprint = ToolOutputs.fingerprint(call, result);
         int seen = stepFingerprints.add(fingerprint)
                 ? repeats.merge(fingerprint, 1, Integer::sum)
@@ -482,7 +524,7 @@ final class AgentLoopRunner {
     }
 
     /** Split into store-sized chunks without separating a surrogate pair. */
-    private static List<String> chunks(CharSequence text) {
+    static List<String> chunks(CharSequence text) {
         var result = new ArrayList<String>();
         for (int offset = 0; offset < text.length(); ) {
             int end = Math.min(offset + 4096, text.length());
