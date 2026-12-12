@@ -36,6 +36,11 @@ public interface AgentEngine extends AutoCloseable {
         return submit(sessionId, requestId, prompt, scenario, selection, approvalMode);
     }
 
+    /** Explicitly reconcile a stopped task in a fresh read-only run. */
+    default SessionStore.Submission resume(String sessionId, String runId, String requestId) {
+        throw new UnsupportedOperationException("Run recovery not supported");
+    }
+
     Run cancel(String runId);
 
     @Override

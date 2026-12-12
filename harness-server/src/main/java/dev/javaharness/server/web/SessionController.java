@@ -88,6 +88,8 @@ public class SessionController {
 
     public record RenameSession(String title) {}
 
+    public record ResumeRun(String requestId) {}
+
     public record SubmitRun(
             String requestId,
             String prompt,
@@ -240,6 +242,15 @@ public class SessionController {
         }
         return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK)
                 .body(result.run());
+    }
+
+    /** Start an explicit read-only reconciliation without replaying previous tool calls. */
+    @PostMapping(value = "/sessions/{id}/runs/{runId}/resume", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Run> resume(@PathVariable String id, @PathVariable String runId, @RequestBody ResumeRun request) {
+        flows.requireOrdinary(id);
+        bots.requireOrdinary(id);
+        var result = engine.resume(id, runId, request.requestId());
+        return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(result.run());
     }
 
     @PostMapping(value = "/runs/{id}/cancel", consumes = MediaType.APPLICATION_JSON_VALUE)

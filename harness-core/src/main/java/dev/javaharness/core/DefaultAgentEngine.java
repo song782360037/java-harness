@@ -124,22 +124,23 @@ public final class DefaultAgentEngine implements AgentEngine {
         this.store = store;
         this.configurations = configurations;
         this.memories = memories;
-        var subagents = new SubagentRunner(this, store, workers, timer, tasks, new SubagentRunner.Control() {
-            @Override
-            public void requestStop(String runId, Task task, RunStatus reason) {
-                DefaultAgentEngine.this.requestStop(runId, task, reason);
-            }
+        var subagents =
+                new SubagentRunner(this, store, workers, timer, tasks, configurations, new SubagentRunner.Control() {
+                    @Override
+                    public void requestStop(String runId, Task task, RunStatus reason) {
+                        DefaultAgentEngine.this.requestStop(runId, task, reason);
+                    }
 
-            @Override
-            public ModelProvider.Cancellation cancellation(Task task) {
-                return DefaultAgentEngine.this.cancellation(task);
-            }
+                    @Override
+                    public ModelProvider.Cancellation cancellation(Task task) {
+                        return DefaultAgentEngine.this.cancellation(task);
+                    }
 
-            @Override
-            public void settle(String runId, Task task, String failure, AgentLoopRunner.Outcome outcome) {
-                DefaultAgentEngine.this.settle(runId, task, failure, outcome);
-            }
-        });
+                    @Override
+                    public void settle(String runId, Task task, String failure, AgentLoopRunner.Outcome outcome) {
+                        DefaultAgentEngine.this.settle(runId, task, failure, outcome);
+                    }
+                });
         this.loopRunner = new AgentLoopRunner(this, store, memories, List.copyOf(interceptors), subagents);
         store.recoverInterruptedRuns();
     }
@@ -176,6 +177,39 @@ public final class DefaultAgentEngine implements AgentEngine {
             ModelSelection selection,
             ApprovalMode approvalMode,
             RunInput input) {
+        return submitRun(sessionId, requestId, prompt, scenario, selection, approvalMode, input, null);
+    }
+
+    @Override
+    public synchronized SessionStore.Submission resume(String sessionId, String runId, String requestId) {
+        TaskCheckpoint checkpoint;
+        ModelSelection selection;
+        synchronized (store) {
+            var snapshot = store.snapshot(sessionId);
+            Run source = snapshot.runs().stream()
+                    .filter(run -> run.id().equals(runId))
+                    .findFirst()
+                    .orElseThrow(() -> new HarnessException("NOT_FOUND", "本会话中没有该主任务"));
+            selection = new ModelSelection(source.modelProfileId(), source.reasoningEffort());
+            var retry =
+                    store.retry(sessionId, requestId, TaskCheckpoint.PROMPT, "NORMAL", selection, "resume:" + runId);
+            if (retry != null) return retry;
+            checkpoint = TaskCheckpoint.capture(store, snapshot, source);
+        }
+        return submitRun(
+                sessionId, requestId, TaskCheckpoint.PROMPT, "NORMAL", selection, null, checkpoint.input(), checkpoint);
+    }
+
+    /** Reuse normal idempotency, admission and cancellation for recovery; never reopen original plugins. */
+    private SessionStore.Submission submitRun(
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            ModelSelection selection,
+            ApprovalMode approvalMode,
+            RunInput input,
+            TaskCheckpoint checkpoint) {
         if (closed) throw new HarnessException("UNAVAILABLE", "服务正在停止");
         // A retried request id returns the existing run without capturing new configuration.
         var retry = store.retry(sessionId, requestId, prompt, scenario, selection, input.identity());
@@ -186,7 +220,9 @@ public final class DefaultAgentEngine implements AgentEngine {
         // The store is the shared coordination lock (plugins, commands and file changes lock it too),
         // so the extension snapshot and the persisted run see the same session state.
         synchronized (store) {
-            extension = configurations.extensions(store.snapshot(sessionId).session(), prompt);
+            var snapshot = store.snapshot(sessionId);
+            if (checkpoint != null) checkpoint.validate(store, snapshot, configuration);
+            extension = checkpoint == null ? configurations.extensions(snapshot.session(), prompt) : checkpoint;
             try {
                 submission = store.submit(
                         sessionId,
@@ -198,7 +234,10 @@ public final class DefaultAgentEngine implements AgentEngine {
                         configuration.selection(),
                         extension.snapshot(),
                         approvalMode,
-                        input);
+                        input,
+                        new SessionStore.Origin(
+                                configuration.serviceFingerprint(),
+                                checkpoint == null ? null : checkpoint.source().id()));
                 if (submission.created()) extension.submitted(submission.run().id());
             } catch (RuntimeException error) {
                 extension.close();
@@ -284,7 +323,13 @@ public final class DefaultAgentEngine implements AgentEngine {
             WorkspaceTools tools = extension.open(run.id(), resources.tools(), cancellation);
             String extensionInstructions = extension.instructions();
             AgentLoopRunner.Toolset toolset = AgentLoopRunner.toolset(
-                    tools, extensionInstructions, null, extension.allowSubagents(), extension.useDefaultGuidance());
+                    tools,
+                    extensionInstructions,
+                    null,
+                    extension.allowSubagents(),
+                    extension.useDefaultGuidance(),
+                    configuration.contextWindowTokens() >= 8192
+                            && configuration.timeout().toSeconds() >= 20);
             TokenCounter counter = configuration.tokenCounter();
             int historyBudget = AgentLoopRunner.historyBudget(configuration, toolset);
             synchronized (this) {
@@ -294,7 +339,9 @@ public final class DefaultAgentEngine implements AgentEngine {
             int memoryBudget = Math.min(2048, Math.max(0, (historyBudget - counter.count(run.prompt()) - 256) / 4));
             LongTermMemory.Context memory;
             try {
-                memory = memories.recall(run, counter, memoryBudget);
+                memory = extension instanceof TaskCheckpoint
+                        ? LongTermMemory.Context.EMPTY
+                        : memories.recall(run, counter, memoryBudget);
             } catch (RuntimeException error) {
                 // Memory is optional reference material; a recall failure must not fail the run.
                 memory = LongTermMemory.Context.EMPTY;
@@ -402,7 +449,7 @@ public final class DefaultAgentEngine implements AgentEngine {
                     messages,
                     request.context(),
                     memory,
-                    input.context(),
+                    extension instanceof TaskCheckpoint ? "" : input.context(),
                     timeoutNanos,
                     deadlineNanos,
                     keepRecentToolImageSteps));
@@ -441,7 +488,10 @@ public final class DefaultAgentEngine implements AgentEngine {
                             .log(System.Logger.Level.WARNING, "Settled notification failed for " + run.id(), error);
                 }
             }
-            if (outcome != null && failure == null && task.stopReason == null) {
+            if (!(extension instanceof TaskCheckpoint)
+                    && outcome != null
+                    && failure == null
+                    && task.stopReason == null) {
                 try {
                     Run completed = store.run(run.id());
                     if (completed.status() == RunStatus.COMPLETED) memories.completed(completed);

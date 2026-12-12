@@ -76,6 +76,18 @@ final class WorkingContext {
         return new View(result, dropped, used > room);
     }
 
+    /** Add late worker reports only if they fit, without creating an unpaired synthetic tool result. */
+    static List<ModelMessage> addEvidence(List<ModelMessage> visible, String evidence, TokenBudget budget, int room) {
+        var result = new ArrayList<>(visible);
+        int index = result.size() - 1;
+        while (!result.get(index).role().equals("user")) index--;
+        for (int limit = 2048; limit >= 128; limit /= 2) {
+            result.set(index, withSummary(visible.get(index), excerpt(evidence, limit)));
+            if (budget.messages(result) <= room) return result;
+        }
+        return visible;
+    }
+
     /** Keep quoted evidence separate from the actual task and from tool wire payloads. */
     private static ModelMessage withSummary(ModelMessage user, String summary) {
         String block =

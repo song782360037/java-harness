@@ -92,6 +92,22 @@ class SettingsPersistenceTest {
     }
 
     @Test
+    void roleRoutingInheritsUnlessConfiguredAndRecoveryTracksEndpointChanges() {
+        var ds = dataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        Flyway.configure().dataSource(ds).load().migrate();
+        var storage = new JdbcSettingsStore(new JdbcTemplate(ds), new LocalSecretCipher(directory.resolve("key")));
+        var settings = new SettingsService(storage, initial("first"));
+        settings.useAgentModels(java.util.Map.of("explore", "default:low"));
+        var root = settings.snapshot();
+        assertThat(settings.forAgent("explore", root).selection().reasoningEffort())
+                .isEqualTo("low");
+        assertThat(settings.forAgent("general", root)).isSameAs(root);
+        settings.save(
+                new HarnessSettings(1, "https://other.example/v1", "", "model-a", true, 10, 120, 32000, 0, 5), false);
+        assertThat(settings.snapshot().serviceFingerprint()).hasSize(64).isNotEqualTo(root.serviceFingerprint());
+    }
+
+    @Test
     void keyRetainReplaceClearValidationAndOptimisticConflict() {
         var ds = dataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
         Flyway.configure().dataSource(ds).load().migrate();

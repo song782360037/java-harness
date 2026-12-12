@@ -67,6 +67,24 @@ public final class SettingsService implements RunConfigurationSource {
     // Optional embedded browser control decorator.
     private volatile java.util.function.BiFunction<Session, RunExtension, RunExtension> browserControl;
     private volatile java.util.function.IntSupplier keepRecentToolImageSteps;
+    private java.util.Map<String, ModelSelection> agentModels = java.util.Map.of();
+
+    /** Parse trusted startup settings, never a profile supplied by the model. */
+    public void useAgentModels(java.util.Map<String, String> routes) {
+        var selected = new java.util.HashMap<String, ModelSelection>();
+        routes.forEach((role, route) -> {
+            if (route.isBlank()) return;
+            String[] parts = route.strip().split(":", 2);
+            selected.put(role, new ModelSelection(parts[0], parts.length == 2 ? parts[1] : null));
+        });
+        agentModels = java.util.Map.copyOf(selected);
+    }
+
+    @Override
+    public RunConfiguration forAgent(String role, RunConfiguration parent) {
+        ModelSelection selection = agentModels.get(role);
+        return selection == null ? parent : snapshot(selection);
+    }
 
     public SettingsService(JdbcSettingsStore store, HarnessSettings initial) {
         this(store, initial, null);
@@ -564,6 +582,16 @@ public final class SettingsService implements RunConfigurationSource {
                     }
                 },
                 chosen,
-                keepSteps);
+                keepSteps, endpointFingerprint(captured.baseUrl()));
+    }
+
+    /** Bind recovery to the configured service endpoint without storing a URL or credential in the run. */
+    private static String endpointFingerprint(String baseUrl) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(java.util.Objects.toString(baseUrl, "").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException(error);
+        }
     }
 }

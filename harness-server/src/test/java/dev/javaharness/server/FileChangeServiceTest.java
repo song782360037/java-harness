@@ -79,6 +79,15 @@ class FileChangeServiceTest {
     }
 
     @Test
+    void closedChildCannotWriteEvenWhileRootIsRunning() {
+        var child = sessions.startSubagent(run.id(), "task", "general", "edit");
+        sessions.transition(child.id(), RunStatus.CANCELLING, "stop");
+        assertThatThrownBy(() -> changes.propose(run.id(), child.id() + ":edit", workspace,
+                "App.java", "replace", "value = 1", "value = 2")).hasMessageContaining("子任务已停止");
+        assertThat(changes.list(run.id())).isEmpty();
+    }
+
+    @Test
     void proposalDoesNotWriteAndAppliedRetryNeverOverwritesLaterEdits() throws Exception {
         var change = replace();
         assertThat(Files.readString(directory.resolve("App.java"))).contains("value = 1");

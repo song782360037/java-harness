@@ -166,8 +166,14 @@ final class Subagents {
     }
 
     static Request parse(String arguments, boolean desktopEnabled, boolean browserEnabled) {
+        return parse(arguments, desktopEnabled, browserEnabled, false);
+    }
+
+    /** Only persistent scoped workers accept the additional write scope. */
+    static Request parse(String arguments, boolean desktopEnabled, boolean browserEnabled, boolean scoped) {
         Map<String, String> values = strings(arguments);
         if (values == null) throw new IllegalArgumentException("参数需为只含字符串字段的 JSON 对象");
+        if (scoped) values.remove("write_scope");
         if (!Set.of("agent", "description", "prompt").containsAll(values.keySet()))
             throw new IllegalArgumentException("只支持 agent、description、prompt 三个参数");
         String agent = values.getOrDefault("agent", "");
@@ -195,8 +201,15 @@ final class Subagents {
      * browser keeps browser_* plus read_tool_output/load_skill/read_plugin_resource, and general drops root-only ones.
      */
     static WorkspaceTools tools(WorkspaceTools root, String agent) {
+        return tools(root, agent, null);
+    }
+
+    /** Persistent workers have only local reads and, optionally, one assigned file. */
+    static WorkspaceTools tools(WorkspaceTools root, String agent, String scope) {
         return new WorkspaceTools() {
             boolean allowed(String name) {
+                if (scope != null)
+                    return AgentTeam.READS.contains(name) || !scope.isEmpty() && name.equals("propose_file_change");
                 return switch (agent) {
                     case EXPLORE -> READ_ONLY.contains(name);
                     case DESKTOP -> name.startsWith(DESKTOP_PREFIX) || DESKTOP_EXTRAS.contains(name);
@@ -216,12 +229,22 @@ final class Subagents {
             }
 
             public Result execute(ToolCall call, ModelProvider.Cancellation cancellation) throws Exception {
-                return allowed(call.name()) ? root.execute(call, cancellation) : refused(call);
+                return permits(call) ? root.execute(call, cancellation) : refused(call);
             }
 
             public Result execute(String runId, ToolCall call, ModelProvider.Cancellation cancellation)
                     throws Exception {
-                return allowed(call.name()) ? root.execute(runId, call, cancellation) : refused(call);
+                return permits(call) ? root.execute(runId, call, cancellation) : refused(call);
+            }
+
+            /** Compare exactly the root and path that the downstream tool will use. */
+            private boolean permits(ToolCall call) {
+                if (!allowed(call.name())) return false;
+                if (scope == null || !call.name().equals("propose_file_change")) return true;
+                var args = strings(call.arguments());
+                if (args == null || !args.containsKey("path")) return false;
+                String prefix = args.containsKey("root") ? "@" + args.get("root") + "/" : "";
+                return scope.equals(prefix + args.get("path"));
             }
 
             private Result refused(ToolCall call) {

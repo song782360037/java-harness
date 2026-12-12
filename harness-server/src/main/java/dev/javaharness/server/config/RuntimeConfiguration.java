@@ -175,6 +175,10 @@ public class RuntimeConfiguration {
             CommandService commands,
             PluginService plugins,
             UnattendedSubmissions unattended,
+            @Value("${harness.subagents.explore:}") String explore,
+            @Value("${harness.subagents.general:}") String general,
+            @Value("${harness.subagents.desktop:}") String desktop,
+            @Value("${harness.subagents.browser:}") String browser,
             @Value("${harness.settings.key-file}") String keyFile,
             @Value("${harness.model.base-url}") String baseUrl,
             @Value("${harness.model.api-key}") String apiKey,
@@ -187,7 +191,7 @@ public class RuntimeConfiguration {
             @Value("${harness.tools.max-tools-per-request}") int maxToolsPerRequest,
             @Value("${harness.tools.timeout}") Duration toolTimeout) {
         var storage = new JdbcSettingsStore(jdbc, new LocalSecretCipher(Path.of(keyFile)));
-        return new SettingsService(
+        var settings = new SettingsService(
                 storage,
                 new HarnessSettings(
                         1,
@@ -207,6 +211,8 @@ public class RuntimeConfiguration {
                 commands,
                 plugins,
                 unattended);
+        settings.useAgentModels(java.util.Map.of("explore", explore, "general", general, "desktop", desktop, "browser", browser));
+        return settings;
     }
 
     @Bean

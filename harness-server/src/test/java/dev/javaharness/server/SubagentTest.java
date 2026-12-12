@@ -14,6 +14,8 @@ import dev.javaharness.spi.model.ModelRequest;
 import dev.javaharness.spi.model.ModelSelection;
 import dev.javaharness.spi.model.ModelTurn;
 import dev.javaharness.spi.run.Run;
+import dev.javaharness.spi.run.RunConfiguration;
+import dev.javaharness.spi.run.RunConfigurationSource;
 import dev.javaharness.spi.run.RunStatus;
 import dev.javaharness.spi.run.SubagentRun;
 import dev.javaharness.spi.tool.ToolCall;
@@ -155,6 +157,146 @@ class SubagentTest {
         while (true) {
             cancel.check();
             Thread.sleep(20);
+        }
+    }
+
+    @Test
+    void persistentWorkerRetainsOnlyScopedEvidenceAndItsPinnedModel() {
+        var releases = new java.util.concurrent.atomic.AtomicInteger();
+        var routes = new java.util.concurrent.atomic.AtomicInteger();
+        var worker = model((request, cancel) -> {
+            assertThat(request.model()).isEqualTo("worker");
+            assertThat(request.reasoningEffort()).isEqualTo("low");
+            assertThat(names(request)).doesNotContain("propose_command", "delegate_task", "spawn_agent");
+            assertThat(task(request)).contains("路径：App.java");
+            if (task(request).contains("再次核对")) {
+                assertThat(task(request)).contains("已定位入口").doesNotContain("父级私有信息");
+                return answer("复核结束");
+            }
+            if (request.step() == 1)
+                return new ModelTurn(
+                        "",
+                        List.of(
+                                new ToolCall("outside", "propose_file_change", "{\"path\":\"Other.java\"}"),
+                                new ToolCall("inside", "propose_file_change", "{\"path\":\"App.java\"}")));
+            return answer("已定位入口");
+        });
+        var root = model((request, cancel) -> {
+            if (request.step() == 1)
+                return new ModelTurn(
+                        "",
+                        List.of(
+                                new ToolCall(
+                                        "spawn",
+                                        "spawn_agent",
+                                        "{\"agent\":\"general\",\"description\":\"定位\",\"prompt\":\"检查入口\",\"write_scope\":\"App.java\"}")));
+            String id = request.messages().get(2).content().replace("agent_id=", "");
+            String ref = "{\"agent_id\":\"" + id + "\"";
+            return switch (request.step()) {
+                case 2, 4 -> new ModelTurn("", List.of(new ToolCall("wait" + request.step(), "wait_agent", ref + "}")));
+                case 3 -> new ModelTurn("", List.of(new ToolCall("more", "send_input", ref + ",\"prompt\":\"再次核对\"}")));
+                case 5 ->
+                    new ModelTurn(
+                            "",
+                            List.of(
+                                    new ToolCall("close", "close_agent", ref + "}"),
+                                    new ToolCall("late", "wait_agent", ref + "}")));
+                default -> answer("收到复核结果");
+            };
+        });
+        var config = new RunConfigurationSource() {
+            public RunConfiguration snapshot() {
+                return new RunConfiguration(
+                        INFO,
+                        Duration.ofSeconds(60),
+                        32000,
+                        8,
+                        workspace -> new RunConfiguration.Resources(root, tools, () -> {}));
+            }
+
+            public RunConfiguration forAgent(String role, RunConfiguration parent) {
+                routes.incrementAndGet();
+                return new RunConfiguration(
+                        new ModelInfo("openai-compatible", "worker", true),
+                        Duration.ofSeconds(45),
+                        16000,
+                        2048,
+                        4,
+                        dev.javaharness.spi.model.TokenCounter.approximate(),
+                        workspace -> new RunConfiguration.Resources(
+                                worker, WorkspaceTools.disabled(), releases::incrementAndGet),
+                        new ModelSelection("worker-profile", "low"));
+            }
+        };
+        try (var engine = new DefaultAgentEngine(store, config)) {
+            var parent = settled(engine.submit(
+                            store.createSession("team").id(), UUID.randomUUID().toString(), "父级私有信息", "NORMAL")
+                    .run()
+                    .id());
+            assertThat(parent.status()).as(parent.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(store.tools(parent.id()))
+                    .extracting(ToolExecution::status)
+                    .containsExactly("COMPLETED", "COMPLETED", "COMPLETED", "COMPLETED", "COMPLETED", "FAILED");
+            assertThat(store.tools(parent.id()).get(3).output()).contains("复核结束");
+            assertThat(store.subagents(parent.id()))
+                    .hasSize(2)
+                    .allMatch(child -> child.run().modelProfileId().equals("worker-profile"));
+            assertThat(routed).hasSize(1);
+            assertThat(routed.getFirst().get(1)).endsWith(":inside");
+            assertThat(routes).hasValue(1);
+            assertThat(releases).hasValue(2);
+        }
+    }
+
+    @Test
+    void forcedFinalizationStopsUncollectedWorkersBeforeRequestingAnAnswer() {
+        var provider = model((request, cancel) -> {
+            if (child(request)) return blockUntilStopped(cancel);
+            if (request.step() == 1)
+                return new ModelTurn(
+                        "",
+                        List.of(new ToolCall(
+                                "spawn",
+                                "spawn_agent",
+                                delegate("worker", "explore", "slow").arguments())));
+            if (request.finalAnswerOnly()) {
+                assertThat(request.messages().getFirst().content()).contains("子任务收尾结果", "已停止");
+                assertThat(request.tools()).isEmpty();
+                return answer("仅部分完成，子任务已停止");
+            }
+            return new ModelTurn(
+                    "", List.of(new ToolCall("repeat" + request.step(), "read_file", "{\"path\":\"App.java\"}")));
+        });
+        try (var engine = engine(provider, Duration.ofSeconds(60))) {
+            var parent =
+                    settled(submit(engine, store.createSession("forced").id()).id());
+            assertThat(parent.status()).as(parent.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(parent.output()).contains("部分完成");
+            assertThat(store.subagents(parent.id()).getFirst().run().status()).isEqualTo(RunStatus.CANCELLED);
+        }
+    }
+
+    @Test
+    void abandonedWorkersAreStoppedBeforeParentSettlement() {
+        var provider = model((request, cancel) -> {
+            if (child(request)) return blockUntilStopped(cancel);
+            if (request.step() == 1)
+                return new ModelTurn(
+                        "",
+                        List.of(new ToolCall(
+                                "spawn",
+                                "spawn_agent",
+                                delegate("worker", "explore", "slow").arguments())));
+            return answer("错误收尾");
+        });
+        try (var engine = engine(provider, Duration.ofSeconds(60))) {
+            Run parent =
+                    settled(submit(engine, store.createSession("abandon").id()).id());
+            assertThat(parent.status()).isEqualTo(RunStatus.FAILED);
+            assertThat(parent.output()).isEmpty();
+            assertThat(store.subagents(parent.id()))
+                    .singleElement()
+                    .satisfies(child -> assertThat(child.run().status()).isEqualTo(RunStatus.CANCELLED));
         }
     }
 

@@ -11,6 +11,11 @@ public interface RunConfigurationSource {
     default RunConfiguration snapshot(ModelSelection selection) {
         return snapshot();
     }
+
+    /** Only host settings may route child prompts to a different model profile. */
+    default RunConfiguration forAgent(String role, RunConfiguration parent) {
+        return parent;
+    }
     /** Capture extension selection from the stable session after checking an idempotent retry. */
     default RunExtension extensions(Session session, String prompt) {
         return RunExtension.none();

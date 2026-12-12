@@ -110,6 +110,10 @@ public final class FileChangeService {
             Run run = sessions.run(runId);
             if (run.status() != RunStatus.RUNNING || !run.workspace().equals(workspace) || workspace.isEmpty())
                 throw new HarnessException("CONFLICT", "任务已停止或工作区不匹配，不能生成修改");
+            if (callId.indexOf(':') == 36 && jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM harness_run WHERE parent_run_id=? AND id=? AND status<>'RUNNING'",
+                    Integer.class, runId, callId.substring(0, 36)) > 0)
+                throw new HarnessException("CONFLICT", "子任务已停止，不能生成修改");
             var existing =
                     jdbc.query("SELECT * FROM harness_file_change WHERE run_id=? AND call_id=?", MAPPER, runId, callId);
             if (!existing.isEmpty()) return existing.getFirst();

@@ -140,16 +140,38 @@ HTTP 请求基础地址追加 `/chat/completions`，保留网关前缀。无工�
 
 ## 子智能体
 
-配置工作区的顶层 Run 额外获得引擎内置的 `delegate_task`（参数 agent、description ≤ 60、prompt ≤ 4000），工具总数已达 128 或工作区工具已占用该名称时不提供。每次调用在同一会话中创建一个子 Run（V17：`harness_run.parent_run_id / parent_call_id / agent_name`），由同一引擎循环、同一模型连接和提交时捕获的配置执行，步骤、工具、思考与用量照常记录在子 Run 名下。子 Run 不占用会话活动任务、不进入后续对话历史，会话快照的 `runs` 只含顶层 Run，子 Run 列在 `subagents`；`GET /api/runs/{id}/subagents` 按创建顺序返回某个 Run 的子 Run，`POST /api/runs/{子 Run id}/cancel` 可单独停止。
+配置工作区的顶层 Run 额外获得引擎内置的 `delegate_task`（参数 agent、description ≤ 60、prompt 非空），工具总数已达 128 或工作区工具已占用该名称时不提供。每次调用在同一会话中创建一个子 Run（V17：`harness_run.parent_run_id / parent_call_id / agent_name`），默认复用父任务的模型连接与配置，也可按角色单独路由，步骤、工具、思考与用量照常记录在子 Run 名下。子 Run 不占用会话活动任务、不进入后续对话历史，会话快照的 `runs` 只含顶层 Run，子 Run 列在 `subagents`；`GET /api/runs/{id}/subagents` 按创建顺序返回某个 Run 的子 Run，`POST /api/runs/{子 Run id}/cancel` 可单独停止。
 
 | 角色 | 可用工具 |
 | --- | --- |
-| explore | 只读：read_file、list_directory、search_files、git_status、git_diff、load_skill、read_plugin_resource，以及引擎的 read_tool_output |
-| general | 除 propose_command 外的全部工具（含文件提案与插件工具） |
+| explore | 本地只读、web_search、web_fetch、load_skill、read_plugin_resource，以及引擎的 read_tool_output |
+| general | 可用文件提案与插件工具；不提供 propose_command、ask_user_question、update_todos |
+| desktop / browser | 相应的 desktop_* / browser_* 工具可用时开放对应角色，可读取技能、插件资源与工具输出 |
 
-子 Run 只看到自己的系统指引、插件指引和委派 prompt，看不到父对话；子 Run 内没有 `delegate_task`，深度固定为 1；所有子智能体都没有 `propose_command`。general 可使用的插件工具沿用插件绑定的审批规则（与根 Run 相同，已预先授权的工具同样无需逐次审批），审批请求显示在根 Run 下。子 Run 的工具以根 Run 的身份执行，调用 ID 改写为 `子RunID:原调用ID`（过长时取哈希），因此文件提案与插件审批挂在根 Run 下，文件提案仍在根 Run 完成且会话空闲后统一审核。子 Run 用到父 Run 收尾预留内时，父 Run 下一次请求直接生成收尾回答。
+子 Run 不自动继承父对话。仅沿用父模型的单次委派会附带父级扩展指令，独立路由和持续协作均不附带；子 Run 内没有 `delegate_task`，深度固定为 1；所有子智能体都没有 `propose_command`。general 可使用的插件工具沿用插件绑定的审批规则（与根 Run 相同，已预先授权的工具同样无需逐次审批），审批请求显示在根 Run 下。子 Run 的工具以根 Run 的身份执行，调用 ID 改写为 `子RunID:原调用ID`（过长时取哈希），因此文件提案与插件审批挂在根 Run 下，文件提案仍在根 Run 完成且会话空闲后统一审核。子 Run 用到父 Run 收尾预留内时，父 Run 下一次请求直接生成收尾回答。
 
 同一次模型响应中的委派从各自位置启动、与同批其他工具并发执行，单批最多 4 个，超出的标记 SKIPPED；结果按调用顺序回填。子 Run 的截止时间是父 Run 收尾预留开始之前，剩余不足 15 秒时不启动并返回失败结果。父 Run 取消、超时或服务停止会先停止全部子 Run 并等待其结算，再结算父 Run；单独停止或子 Run 失败时，父 Run 收到失败的工具结果并继续。完成的子 Run 把最后一条回答（最多 60000 字符，超过 12000 字符时同样以预览 + read_tool_output 回传）交给父 Run，未完成的附带状态、原因和部分输出。异常重启后子 Run 与父 Run 一样标记 INTERRUPTED。
+
+### 持续协作与模型选择
+
+支持委派的顶层任务在上下文窗口至少 8192 tokens、超时至少 20 秒、工具名无冲突且有余量时额外开放以下四个工具。它们只在当前父 Run 内有效，不跨任务恢复。
+
+1. `spawn_agent` 返回 `agent_id`，最多保留 4 个智能体。`explore` 只读本地工作区；`general` 还可对 `write_scope` 指定的单个文件发起 `propose_file_change`，如 `src/App.java` 或多根工作区的 `@1/src/App.java`。修改参数使用字符串，省略 `replace_all`。同一文件不能重复分配，多根工作区同时只保留一个写入角色。
+2. `wait_agent` 用 `agent_id` 领取结果。写入任务未领取时，父任务仅可执行本地只读和协作控制操作。强制收尾前引擎停止未结束的子任务并收集结果，再请求最终回答。
+3. `send_input` 在成功领取后追加 `prompt`。追问沿用角色、模型配置和写入范围，带入原始目标及最近结果的有限摘录，每轮都有独立子 Run 记录。
+4. `close_agent` 释放名额，不撤销已产生的操作。父任务结束时自动清理剩余智能体。
+
+启动配置 `harness.subagents.explore`、`harness.subagents.general`、`harness.subagents.desktop`、`harness.subagents.browser` 分别接受 `profileId[:effort]`，例如 `default:low`。留空继承父配置。只有部署者能配置路由，模型不能通过工具参数任意选择服务。委派内容和工具结果会发给所选模型，应仅配置可信服务。
+
+## 中断任务的只读恢复
+
+对同一普通会话中已失败、取消、超时或中断的 `NORMAL` 主任务，显式调用 `POST /api/sessions/{id}/runs/{runId}/resume`，请求体为 `{"requestId":"新生成的 UUID"}`。新建返回 202；同一请求重试返回 200 和原恢复任务。恢复任务本身不能再次恢复，应从原任务重新发起。
+
+V47 保存模型服务地址指纹和恢复来源。首次恢复需匹配原工作区、模型和服务，无法确认服务身份的历史任务不支持恢复。引擎从原始目标、最近计划、工具与子任务记录提取有限证据，重新核对现场；不重放操作、不加载普通对话历史、不参与长期记忆提取。只开放本地只读工具，禁止命令、文件修改、插件、浏览器和委派。中断前的操作可能已经生效，需要确认后另行授权后续修改。
+
+## 离线能力评测
+
+在仓库根目录执行 `.\mvnw.cmd -o test "-Dtest=AgentCapabilityEvaluationTest" "-Dsurefire.failIfNoSpecifiedTests=false"`，报告写入 `harness-server/target/agent-evaluation.json`。9 个脚本场景覆盖成对读取、目标变更、错误路径、大输出、空回答、验证纠错、拒绝操作、委派和恢复。报告包含请求与工具次数、失败工具数、估算输入 tokens 和本机耗时；`falseSuccesses` 只检查脚本预设的错误成功声明。这是引擎回归基线，不代表真实模型完成率、费用或线上延迟。
 
 ## 命令生命周期
 

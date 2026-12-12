@@ -19,8 +19,32 @@ public record RunConfiguration(
         TokenCounter tokenCounter,
         ResourceFactory resources,
         ModelSelection selection,
-        int keepRecentToolImageSteps) {
+        int keepRecentToolImageSteps,
+        String serviceFingerprint) {
     public static final int DEFAULT_KEEP_RECENT_TOOL_IMAGE_STEPS = 2;
+
+    public RunConfiguration(
+            ModelInfo modelInfo,
+            Duration timeout,
+            int contextWindowTokens,
+            int maxOutputTokens,
+            int maxToolsPerRequest,
+            TokenCounter tokenCounter,
+            ResourceFactory resources,
+            ModelSelection selection,
+            int keepRecentToolImageSteps) {
+        this(
+                modelInfo,
+                timeout,
+                contextWindowTokens,
+                maxOutputTokens,
+                maxToolsPerRequest,
+                tokenCounter,
+                resources,
+                selection,
+                keepRecentToolImageSteps,
+                "");
+    }
 
     public RunConfiguration(
             ModelInfo modelInfo,
@@ -98,6 +122,7 @@ public record RunConfiguration(
         Objects.requireNonNull(modelInfo);
         Objects.requireNonNull(resources);
         Objects.requireNonNull(selection);
+        Objects.requireNonNull(serviceFingerprint);
         Objects.requireNonNull(tokenCounter);
         if (timeout == null
                 || timeout.isNegative()
@@ -124,7 +149,8 @@ public record RunConfiguration(
                 tokenCounter,
                 resources,
                 selection,
-                steps);
+                steps,
+                serviceFingerprint);
     }
 
     public static int outputFor(int contextWindowTokens) {

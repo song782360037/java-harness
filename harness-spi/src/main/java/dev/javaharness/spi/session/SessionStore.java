@@ -25,6 +25,29 @@ import java.util.List;
 public interface SessionStore {
     record Submission(Run run, boolean created) {}
 
+    record Origin(String serviceFingerprint, String recoveryOf) {}
+
+    /** Legacy stores cannot attest to a previous endpoint. */
+    default Origin origin(String runId) {
+        return new Origin(null, null);
+    }
+
+    /** Capture provenance in the same transaction as the admitted task. */
+    default Submission submit(
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            ModelInfo model,
+            ModelSelection requested,
+            ModelSelection selected,
+            String extensions,
+            ApprovalMode mode,
+            RunInput input,
+            Origin origin) {
+        return submit(sessionId, requestId, prompt, scenario, model, requested, selected, extensions, mode, input);
+    }
+
     /** 会话在某个工作区下的滚动历史摘要，覆盖合格历史的前 coveredTurns 轮，截止于 throughRunId。 */
     record CompactedHistory(String throughRunId, int coveredTurns, String summary) {}
 
@@ -190,6 +213,17 @@ public interface SessionStore {
      * model, selection and workspace. Subagents never hold the session slot and never enter conversation history.
      */
     Run startSubagent(String parentRunId, String parentCallId, String agent, String prompt);
+
+    /** Record the actual model on routed child runs rather than billing the parent's profile. */
+    default Run startSubagent(
+            String parentRunId,
+            String parentCallId,
+            String agent,
+            String prompt,
+            ModelInfo model,
+            ModelSelection selection) {
+        throw new UnsupportedOperationException("Child model routing not supported");
+    }
     /** Subagent runs of one parent, in creation order. */
     List<SubagentRun> subagents(String runId);
 

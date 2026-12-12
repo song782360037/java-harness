@@ -491,6 +491,60 @@ class ToolLoopTest {
     }
 
     @Test
+    void explicitRecoveryReconcilesCurrentFilesWithoutReplayingActions() {
+        String session = store.createSession("reconcile", tools.workspace()).id();
+        var source = store.submit(session, UUID.randomUUID().toString(), "原始需求", "NORMAL", INFO)
+                .run();
+        store.transition(source.id(), RunStatus.RUNNING, "");
+        store.beginTools(source.id(), 1, List.of(new ToolCall("cmd", "propose_command", "{\"command\":\"private\"}")));
+        store.updateTool(source.id(), "cmd", "RUNNING", "");
+        var provider = model((request, cancellation) -> request.step() == 1
+                ? new ModelTurn("", List.of(new ToolCall("again", "propose_command", "{}"), read("current")))
+                : answer());
+        try (var engine = engine(provider, tools, 8, 32000)) {
+            String key = UUID.randomUUID().toString();
+            assertThat(store.run(source.id()).status()).isEqualTo(RunStatus.INTERRUPTED);
+            var recovered = settled(engine.resume(session, source.id(), key).run());
+            assertThat(recovered.status()).as(recovered.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(engine.resume(session, source.id(), key).run().id()).isEqualTo(recovered.id());
+            assertThat(requests).hasSize(2);
+            assertThat(requests.getFirst().messages().getLast().content())
+                    .contains("原始需求", "propose_command INTERRUPTED")
+                    .doesNotContain("private");
+            assertThat(requests.getFirst().tools())
+                    .extracting(ToolDefinition::name)
+                    .doesNotContain("delegate_task", "propose_command", "propose_file_change", "spawn_agent");
+            assertThat(store.tools(recovered.id()))
+                    .extracting(ToolExecution::status)
+                    .containsExactly("FAILED", "COMPLETED");
+            assertThat(store.tools(recovered.id()).getLast().output()).contains("class App");
+            assertThatThrownBy(() -> engine.resume(
+                            session, recovered.id(), UUID.randomUUID().toString()))
+                    .hasMessageContaining("未完成");
+            assertThatThrownBy(() -> engine.resume(store.createSession("other").id(), source.id(), key))
+                    .hasMessageContaining("本会话");
+            store.updateWorkspace(session, "");
+            assertThat(engine.resume(session, source.id(), key).run().id()).isEqualTo(recovered.id());
+            assertThatThrownBy(() -> engine.resume(
+                            session, source.id(), UUID.randomUUID().toString()))
+                    .hasMessageContaining("原工作区");
+        }
+    }
+
+    @Test
+    void recoveryRequiresTheSameServiceIdentityEvenForTheSameModelName() {
+        var session = store.createSession("endpoint", tools.workspace()).id();
+        var source = store.submit(session, UUID.randomUUID().toString(), "旧任务", "NORMAL", INFO).run();
+        store.transition(source.id(), RunStatus.INTERRUPTED, "stop");
+        jdbc.update("UPDATE harness_run SET service_fingerprint='old' WHERE id=?", source.id());
+        try (var engine = engine(model((request, cancel) -> answer()), tools, 8, 32000)) {
+            assertThatThrownBy(() -> engine.resume(session, source.id(), UUID.randomUUID().toString())).hasMessageContaining("模型服务");
+            assertThat(requests).isEmpty();
+            assertThat(store.snapshot(session).runs()).hasSize(1);
+        }
+    }
+
+    @Test
     void recoveryInterruptsPendingAndRunningToolsWithoutReexecution() {
         Run run = store.submit(
                         store.createSession("restart").id(), UUID.randomUUID().toString(), "prompt", "NORMAL", INFO)

@@ -318,7 +318,7 @@ public final class JdbcMemoryStore {
         return tx.execute(transaction -> {
             var sources = jdbc.query(
                     // Flow item, Bot hidden sessions, and legacy hidden group sessions are not mined for memories.
-                    SOURCE_QUERY + "WHERE r.status='COMPLETED' AND " + ORDINARY_SESSION
+                    SOURCE_QUERY + "WHERE r.status='COMPLETED' AND r.recovery_of IS NULL AND " + ORDINARY_SESSION
                             + " AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND (?='' OR r.id=?) AND NOT EXISTS "
                             + "(SELECT 1 FROM harness_memory_job j WHERE j.run_id=r.id) ORDER BY r.created_at,r.id LIMIT 100",
                     SOURCE,
@@ -433,7 +433,7 @@ public final class JdbcMemoryStore {
                 });
         int total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM harness_run r JOIN harness_session s ON s.id=r.session_id WHERE r.status='COMPLETED' "
-                        + "AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND "
+                        + "AND r.provider NOT IN ('simulated','external-acp') AND r.parent_run_id IS NULL AND r.recovery_of IS NULL AND "
                         + ORDINARY_SESSION,
                 Integer.class);
         int running = counts.getOrDefault("RUNNING", 0), completed = counts.getOrDefault("COMPLETED", 0);

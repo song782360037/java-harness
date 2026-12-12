@@ -335,6 +335,11 @@ public final class JdbcSessionStore implements SessionStore {
 
     @Override
     public synchronized Run startSubagent(String parentRunId, String parentCallId, String agent, String prompt) {
+        return startSubagent(parentRunId, parentCallId, agent, prompt, null, null);
+    }
+
+    @Override
+    public synchronized Run startSubagent(String parentRunId, String parentCallId, String agent, String prompt, ModelInfo model, ModelSelection selection) {
         return tx.execute(status -> {
             Run parent = run(parentRunId);
             if (parent.status() != RunStatus.RUNNING) throw new HarnessException("CONFLICT", "任务已停止");
@@ -348,6 +353,8 @@ public final class JdbcSessionStore implements SessionStore {
                         workspace,model_profile_id,reasoning_effort,requested_selection,plugin_snapshot,id,?,?,approval_mode
                     FROM harness_run WHERE id=?
                     """, id, UUID.randomUUID().toString(), prompt, now(), parentCallId, agent, parentRunId);
+            if (model != null) jdbc.update("UPDATE harness_run SET provider=?,model=?,model_profile_id=?,reasoning_effort=?,requested_selection=? WHERE id=?",
+                    model.provider(), model.model(), selection.profileId(), selection.reasoningEffort(), encode(selection), id);
             appendEvent(parent.sessionId(), id, "STATE", RunStatus.QUEUED, "");
             return transition(id, RunStatus.RUNNING, "");
         });
@@ -587,6 +594,18 @@ public final class JdbcSessionStore implements SessionStore {
             String extensions,
             ApprovalMode approvalMode,
             RunInput input) {
+        return submit(sessionId, requestId, prompt, scenario, model, requested, selected, extensions, approvalMode, input, new Origin("", null));
+    }
+
+    @Override
+    public synchronized Origin origin(String runId) {
+        return jdbc.queryForObject("SELECT service_fingerprint,recovery_of FROM harness_run WHERE id=?",
+                (row, index) -> new Origin(row.getString(1), row.getString(2)), runId);
+    }
+
+    @Override
+    public synchronized Submission submit(String sessionId, String requestId, String prompt, String scenario, ModelInfo model,
+            ModelSelection requested, ModelSelection selected, String extensions, ApprovalMode approvalMode, RunInput input, Origin origin) {
         var retry = retry(sessionId, requestId, prompt, scenario, requested, input.identity());
         if (retry != null) return retry;
         return tx.execute(status -> {
@@ -622,7 +641,8 @@ public final class JdbcSessionStore implements SessionStore {
                     extensions,
                     mode,
                     session(sessionId).workspaceId());
-            jdbc.update("UPDATE harness_run SET input_identity=? WHERE id=?", input.identity(), id);
+            jdbc.update("UPDATE harness_run SET input_identity=?, service_fingerprint=?, recovery_of=? WHERE id=?",
+                    input.identity(), origin.serviceFingerprint(), origin.recoveryOf(), id);
             for (int index = 0; index < input.attachmentIds().size(); index++) {
                 String attachment = input.attachmentIds().get(index);
                 int bound = jdbc.update(

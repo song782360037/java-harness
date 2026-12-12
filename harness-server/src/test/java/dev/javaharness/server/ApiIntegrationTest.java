@@ -207,6 +207,23 @@ class ApiIntegrationTest {
     }
 
     @Test
+    void resumeIsExplicitAndIdempotentForAStoppedRun() throws Exception {
+        String id = newSession();
+        var source = store.submit(
+                        id, UUID.randomUUID().toString(), "任务", "NORMAL", new SimulatedModelProvider(20).info())
+                .run();
+        store.transition(source.id(), RunStatus.INTERRUPTED, "中断");
+        String path = "/sessions/" + id + "/runs/" + source.id() + "/resume";
+        var body = Map.of("requestId", UUID.randomUUID().toString());
+        var first = post(path, body);
+        assertThat(first.statusCode()).as(first.body()).isEqualTo(202);
+        var retry = post(path, body);
+        assertThat(retry.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(retry.body()).get("id"))
+                .isEqualTo(json.readTree(first.body()).get("id"));
+    }
+
+    @Test
     void submitIdempotencyBusyCancelAndOriginPolicy() throws Exception {
         String id = newSession();
         var body = Map.of("requestId", UUID.randomUUID().toString(), "prompt", "test", "scenario", "SLOW");
