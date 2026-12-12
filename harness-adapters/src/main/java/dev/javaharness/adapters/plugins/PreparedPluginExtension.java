@@ -233,7 +233,8 @@ final class PreparedPluginExtension implements RunExtension {
                             name,
                             value.installation().name() + "/" + server + "/" + tool.name() + ": "
                                     + Objects.toString(tool.description(), ""),
-                            JSON.convertValue(schema, new TypeReference<Map<String, Object>>() {}));
+                            JSON.convertValue(schema, new TypeReference<Map<String, Object>>() {}),
+                            ToolDefinition.Policy.DISCOVERABLE);
                     if (definitions.putIfAbsent(name, definition) != null) throw invalid("工具名称映射冲突");
                     external.put(name, new External(value, server, tool.name(), schema, client));
                     toolEvidence.add(Map.of(
@@ -250,7 +251,7 @@ final class PreparedPluginExtension implements RunExtension {
                 }
             }
         }
-        if (definitions.size() > 128) throw invalid("启用工具超过 128 个，请缩小插件集合");
+        if (definitions.size() > 512) throw invalid("启用工具超过 512 个，请缩小插件集合");
         cancellation.check();
         synchronized (sessions) {
             guard();

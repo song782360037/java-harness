@@ -434,10 +434,27 @@ public final class CommandService {
         }
     }
 
+    /** Recognize common direct test invocations, never shell chains, dry runs or skipped tests. */
+    static boolean runsTests(String command) {
+        String text = command.strip().toLowerCase(java.util.Locale.ROOT).replace('\\', '/');
+        if (text.matches(
+                "(?s).*(?:[;|&`<>$()\\r\\n]|skiptests|test.skip|--dry-run|--collect-only|--exclude-task| -x ).*"))
+            return false;
+        return text.matches(
+                        "(?:\\./)?(?:mvnw?|gradlew?)(?:\\.cmd|\\.bat)?(?:\\s+[^ ]+)*\\s+(?:[\\w:-]+:)?(?:test|verify|check)(?:\\s+.*)?")
+                || text.matches("(?:pytest|python3? -m pytest|(?:npm|yarn|pnpm|cargo|go|dotnet) test)(?:\\s+.*)?");
+    }
+
     private static WorkspaceTools.Result result(CommandExecution value) {
+        boolean passed =
+                value.status().equals("COMPLETED") && Integer.valueOf(0).equals(value.exitCode());
         return new WorkspaceTools.Result(
-                value.status().equals("COMPLETED"),
+                passed,
                 "命令 " + value.id() + "\n状态：" + value.status() + "\n退出码：" + value.exitCode() + "\n" + value.detail()
-                        + "\nstdout:\n" + value.stdout() + "\nstderr:\n" + value.stderr());
+                        + "\nstdout:\n" + value.stdout() + "\nstderr:\n" + value.stderr(),
+                java.util.List.of(),
+                runsTests(value.command())
+                        ? (passed ? WorkspaceTools.Evidence.TEST_OK : WorkspaceTools.Evidence.TEST_FAILED)
+                        : passed ? WorkspaceTools.Evidence.COMMAND_OK : WorkspaceTools.Evidence.COMMAND_FAILED);
     }
 }

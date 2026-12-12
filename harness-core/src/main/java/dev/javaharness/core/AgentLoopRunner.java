@@ -59,9 +59,15 @@ final class AgentLoopRunner {
             long deadlineNanos,
             int keepRecentToolImageSteps) {}
 
-    private record ToolOutcome(String content, List<ModelImage> images, boolean success) {}
+    private record ToolOutcome(
+            String content, List<ModelImage> images, boolean success, WorkspaceTools.Evidence evidence) {}
 
-    record Toolset(List<ToolDefinition> definitions, boolean spill, boolean delegate, String instructions) {}
+    record Toolset(
+            List<ToolDefinition> definitions,
+            boolean spill,
+            boolean delegate,
+            String instructions,
+            List<ToolDefinition> deferred) {}
 
     record Outcome(List<ModelMessage> completed, String detail) {}
 
@@ -111,14 +117,25 @@ final class AgentLoopRunner {
             boolean useDefaultGuidance) {
         boolean toolEnabled = !tools.definitions().isEmpty();
         var definitions = new ArrayList<>(tools.definitions());
+        var deferred = new ArrayList<ToolDefinition>();
+        if (ToolDefinition.visibleCount(definitions) < definitions.size()) {
+            if (definitions.stream().anyMatch(tool -> tool.name().equals(ToolCatalog.SEARCH.name())))
+                throw new IllegalArgumentException("工具名称冲突：search_tools");
+            for (var tool : definitions) if (tool.policy() == ToolDefinition.Policy.DISCOVERABLE) deferred.add(tool);
+            definitions.removeAll(deferred);
+            definitions.add(ToolCatalog.SEARCH);
+        }
+        if (definitions.size() > ToolOutputs.MAX_REQUEST_TOOLS - (deferred.isEmpty() ? 0 : 1))
+            throw new IllegalArgumentException("常驻工具过多，请缩小工具集合");
+        int limit = ToolOutputs.MAX_REQUEST_TOOLS - (deferred.isEmpty() ? 0 : 1);
         boolean spill = toolEnabled
-                && definitions.size() < ToolOutputs.MAX_REQUEST_TOOLS
+                && definitions.size() < limit
                 && definitions.stream().noneMatch(tool -> tool.name().equals(ToolOutputs.READ));
         if (spill) definitions.add(ToolOutputs.DEFINITION);
         boolean delegate = toolEnabled
                 && allowSubagents
                 && agent == null
-                && definitions.size() < ToolOutputs.MAX_REQUEST_TOOLS
+                && definitions.size() < limit
                 && definitions.stream().noneMatch(tool -> tool.name().equals(Subagents.DELEGATE));
         boolean desktopAvailable = Subagents.hasDesktopTools(tools);
         boolean browserAvailable = Subagents.hasBrowserTools(tools);
@@ -129,7 +146,8 @@ final class AgentLoopRunner {
                         ? AgentInstructions.forSubagent(agent)
                         : AgentInstructions.forRequest()
                                 + (delegate ? AgentInstructions.forDelegation(desktopAvailable, browserAvailable) : "");
-        return new Toolset(List.copyOf(definitions), spill, delegate, guidance + extensionInstructions);
+        return new Toolset(
+                List.copyOf(definitions), spill, delegate, guidance + extensionInstructions, List.copyOf(deferred));
     }
 
     Outcome run(Loop loop) throws Exception {
@@ -159,6 +177,10 @@ final class AgentLoopRunner {
         boolean stalled = false;
         boolean retryEmpty = false;
         var progress = new RunProgress();
+        var check = new CompletionCheck();
+        boolean correcting = false;
+        var catalog = new ToolCatalog(
+                toolset, budget, historyBudget(configuration, toolset) - budget.message(messages.getLast()));
         String stopDetail = "";
         for (int step = 1; ; step = Math.incrementExact(step)) {
             cancellation.check();
@@ -170,7 +192,10 @@ final class AgentLoopRunner {
             if (!stopDetail.isEmpty())
                 instructions = finalInstructions + "\n" + stopDetail + "。停止工具，说明已确认的结果、未完成事项和阻塞原因，不要猜测。";
             else if (!finalRequest) instructions += progress.guidance();
-            List<ToolDefinition> requestTools = finalRequest ? List.of() : toolset.definitions();
+            boolean review = check.active();
+            if (review) instructions += check.guidance();
+            if (correcting) instructions += "\n上次回答与执行证据冲突。请修正结论或补齐验证；不得重复执行已完成的操作。";
+            List<ToolDefinition> requestTools = finalRequest ? List.of() : catalog.current();
             if (retryEmpty) instructions += "\n上一步未返回正文。请给出非空文字回答；不要重复已经执行的操作。";
             int capacity = contextWindowTokens - maxOutputTokens - TokenBudget.safety(contextWindowTokens);
             var view = WorkingContext.fit(
@@ -251,6 +276,7 @@ final class AgentLoopRunner {
             };
             long[] lastWrite = {0};
             var leading = new StringBuilder();
+            boolean[] hold = {review};
             ModelTurn turn;
             try {
                 turn = loop.model()
@@ -258,6 +284,9 @@ final class AgentLoopRunner {
                                 next,
                                 cancellation,
                                 text -> {
+                                    if (!hold[0] && toolEnabled && lastWrite[0] == 0 && !text.isBlank())
+                                        hold[0] = text.stripLeading().matches("(?is)^[*#>`\\s-]*[已全所修文代构测编验单复actb].*");
+                                    if (hold[0]) return;
                                     synchronized (lock) {
                                         if (task.stopReason != null
                                                 || Thread.currentThread().isInterrupted()) return;
@@ -298,6 +327,25 @@ final class AgentLoopRunner {
                 continue;
             }
             retryEmpty = false;
+            if (hold[0]
+                    && (check.contradicts(turn.text())
+                            || !turn.calls().isEmpty() && CompletionCheck.announcesSuccess(turn.text()))) {
+                if (turn.calls().isEmpty()) {
+                    if (correcting || finalRequest)
+                        throw new ModelException(
+                                "回答与任务执行证据冲突：" + check.guidance().strip());
+                    correcting = true;
+                    continue;
+                }
+                turn = new ModelTurn("", turn.calls(), turn.usage());
+            } else if (hold[0] && !turn.text().isBlank()) {
+                synchronized (lock) {
+                    cancellation.check();
+                    task.pendingText.append(turn.text());
+                    task.flushText(store, runId);
+                }
+            }
+            correcting = false;
             messages.add(new ModelMessage("assistant", turn.text(), turn.calls(), null));
             if (turn.calls().isEmpty()) {
                 String detail =
@@ -339,8 +387,36 @@ final class AgentLoopRunner {
             var delegations = new LinkedHashMap<Integer, Future<WorkspaceTools.Result>>();
             // Only children actually started count toward the parallel cap; only this thread adds them.
             int childrenBefore = task.children.size();
+            var reads = new LinkedHashMap<Integer, Future<WorkspaceTools.Result>>();
+            var parallel = new HashSet<String>();
+            for (var tool : requestTools)
+                if (tool.policy() == ToolDefinition.Policy.PARALLEL_READ) parallel.add(tool.name());
+            var reader = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
             try {
-                for (int index = 0; index < turn.calls().size(); index++) {
+                for (int index = 0; index <= turn.calls().size(); index++) {
+                    ToolCall nextCall =
+                            index == turn.calls().size() ? null : turn.calls().get(index);
+                    if (!reads.isEmpty()
+                            && (nextCall == null
+                                    || reads.size() == 4
+                                    || !parallel.contains(nextCall.name())
+                                    || duplicateRead(turn.calls(), reads.keySet(), nextCall))) {
+                        for (var entry : reads.entrySet()) {
+                            ToolCall read = turn.calls().get(entry.getKey());
+                            if (finishTool(
+                                    runId,
+                                    read,
+                                    entry.getValue().get(),
+                                    spill,
+                                    stepFingerprints,
+                                    repeats,
+                                    outcomes,
+                                    entry.getKey(),
+                                    cancellation)) repeated = read;
+                        }
+                        reads.clear();
+                    }
+                    if (nextCall == null) break;
                     ToolCall call = turn.calls().get(index);
                     if (!timeExhausted && toolEnabled && deadlineNanos - System.nanoTime() <= finalReserveNanos)
                         timeExhausted = true;
@@ -365,7 +441,7 @@ final class AgentLoopRunner {
                             cancellation.check();
                             store.updateTool(runId, call.id(), "SKIPPED", skipped);
                         }
-                        outcomes[index] = new ToolOutcome(skipped, List.of(), false);
+                        outcomes[index] = new ToolOutcome(skipped, List.of(), false, WorkspaceTools.Evidence.NONE);
                         continue;
                     }
                     synchronized (lock) {
@@ -383,7 +459,7 @@ final class AgentLoopRunner {
                             cancellation.check();
                             store.updateTool(runId, call.id(), "FAILED", refused);
                         }
-                        outcomes[index] = new ToolOutcome(refused, List.of(), false);
+                        outcomes[index] = new ToolOutcome(refused, List.of(), false, WorkspaceTools.Evidence.NONE);
                         refusals.add(ToolOutputs.fingerprint(call, new WorkspaceTools.Result(false, refused)));
                         continue;
                     }
@@ -392,12 +468,26 @@ final class AgentLoopRunner {
                                 index, subagents.delegate(loop, call, deadlineNanos - finalReserveNanos, this::run));
                         continue;
                     }
-                    WorkspaceTools.Result result = spill && call.name().equals(ToolOutputs.READ)
-                            ? ToolOutputs.read(call.arguments(), store.tools(runId))
-                            : tools.execute(
+                    if (parallel.contains(call.name())) {
+                        reads.put(index, reader.submit(() -> {
+                            cancellation.check();
+                            return tools.execute(
                                     loop.toolRunId(),
                                     loop.agent() == null ? call : Subagents.scoped(runId, call),
                                     cancellation);
+                        }));
+                        continue;
+                    }
+                    WorkspaceTools.Result result =
+                            !toolset.deferred().isEmpty() && call.name().equals(ToolCatalog.SEARCH.name())
+                                    ? catalog.search(call.arguments())
+                                    : spill && call.name().equals(ToolOutputs.READ)
+                                            ? ToolOutputs.read(call.arguments(), store.tools(runId))
+                                            : tools.execute(
+                                                    loop.toolRunId(),
+                                                    loop.agent() == null ? call : Subagents.scoped(runId, call),
+                                                    cancellation);
+                    task.trackChange(result.evidence());
                     if (finishTool(
                             runId, call, result, spill, stepFingerprints, repeats, outcomes, index, cancellation))
                         repeated = call;
@@ -422,13 +512,16 @@ final class AgentLoopRunner {
                             cancellation)) repeated = call;
                 }
             } finally {
+                reader.shutdownNow();
+                reader.close();
                 if (delegations.values().stream().anyMatch(future -> !future.isDone())) subagents.stopChildren(task);
                 for (var future : delegations.values()) SubagentRunner.awaitQuietly(future);
             }
             // Children may run into the final reserve; then the next request must be the tool-free answer.
-            if (!delegations.isEmpty() && deadlineNanos - System.nanoTime() <= finalReserveNanos) timeExhausted = true;
+            if (deadlineNanos - System.nanoTime() <= finalReserveNanos) timeExhausted = true;
             for (int index = 0; index < turn.calls().size(); index++) {
                 ToolOutcome toolOutcome = outcomes[index];
+                check.observe(toolOutcome.evidence());
                 messages.add(new ModelMessage(
                         "tool",
                         toolOutcome.content(),
@@ -520,6 +613,14 @@ final class AgentLoopRunner {
         return content + "\n" + notice;
     }
 
+    /** A duplicate must observe the preceding result and stall warning before it can run. */
+    private static boolean duplicateRead(List<ToolCall> calls, Set<Integer> pending, ToolCall next) {
+        return pending.stream()
+                .map(calls::get)
+                .anyMatch(call ->
+                        call.name().equals(next.name()) && call.arguments().equals(next.arguments()));
+    }
+
     /** The first interceptor reason to refuse a call, or null when every interceptor lets it run. */
     private String refusal(String runId, ToolCall call) {
         for (var interceptor : interceptors) {
@@ -552,7 +653,7 @@ final class AgentLoopRunner {
                 ? repeats.merge(fingerprint, 1, Integer::sum)
                 : Math.max(2, repeats.get(fingerprint));
         if (seen >= 2) visible += "\n[本调用与本任务中之前的调用参数和结果完全相同，没有获得新信息；请换一种方法，或基于已有证据直接回答]";
-        outcomes[index] = new ToolOutcome(visible, result.images(), result.success());
+        outcomes[index] = new ToolOutcome(visible, result.images(), result.success(), result.evidence());
         return seen >= 3;
     }
 

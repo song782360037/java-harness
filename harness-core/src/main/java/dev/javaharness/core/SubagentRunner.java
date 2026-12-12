@@ -158,7 +158,8 @@ final class SubagentRunner {
             deadline.cancel(false);
             control.settle(child.id(), task, failure, outcome);
         }
-        return report(store.run(child.id()), agent, outcome);
+        var result = report(store.run(child.id()), agent, outcome);
+        return new WorkspaceTools.Result(result.success(), result.output(), result.images(), task.changes);
     }
 
     /** The parent sees the child's final answer, or its status and partial output, marked as subagent output. */

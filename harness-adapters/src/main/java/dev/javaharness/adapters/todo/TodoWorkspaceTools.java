@@ -37,7 +37,7 @@ public final class TodoWorkspaceTools implements WorkspaceTools {
     public List<ToolDefinition> definitions() {
         var definitions = new ArrayList<>(delegate.definitions());
         // Providers commonly reject more than 128 tools; a same-named tool below keeps its own name.
-        if (definitions.isEmpty() || definitions.size() >= 128 || owned()) return definitions;
+        if (definitions.isEmpty() || ToolDefinition.visibleCount(definitions) >= 128 || owned()) return definitions;
         definitions.add(new ToolDefinition(
                 UPDATE,
                 "Show the user a progress checklist for a task with three or more distinct steps. Send the WHOLE "
@@ -65,6 +65,14 @@ public final class TodoWorkspaceTools implements WorkspaceTools {
                                                 Map.of(
                                                         "content",
                                                         Map.of("type", "string", "maxLength", MAX_CONTENT),
+                                                        "acceptance",
+                                                        Map.of(
+                                                                "type",
+                                                                "string",
+                                                                "maxLength",
+                                                                MAX_CONTENT,
+                                                                "description",
+                                                                "Observable check for this step"),
                                                         "status",
                                                         Map.of("type", "string", "enum", List.of("pending", "in_progress", "completed"))),
                                                 "required",
@@ -104,6 +112,7 @@ public final class TodoWorkspaceTools implements WorkspaceTools {
         }
         if (todos.isEmpty() || todos.size() > MAX_ITEMS) return new Result(false, "todos 需为 1–" + MAX_ITEMS + " 项");
         int running = 0, completed = 0;
+        boolean testRequired = false;
         var lines = new StringBuilder();
         for (JsonNode todo : todos) {
             String content = todo.path("content").asText("").strip();
@@ -112,13 +121,25 @@ public final class TodoWorkspaceTools implements WorkspaceTools {
                 return new Result(false, "每项 content 需为 1–" + MAX_CONTENT + " 个字符");
             if (!todo.path("status").isTextual() || !STATUSES.contains(status))
                 return new Result(false, "status 需为 pending、in_progress 或 completed");
+            String acceptance = todo.path("acceptance").asText("").strip();
+            if (todo.has("acceptance")
+                    && (!todo.path("acceptance").isTextual()
+                            || acceptance.isEmpty()
+                            || acceptance.length() > MAX_CONTENT))
+                return new Result(false, "验收条件需为 1–" + MAX_CONTENT + " 个字符");
             if (status.equals("in_progress")) running++;
+            testRequired |= acceptance.matches("(?is).*(测试.{0,6}通过|tests? pass|pytest|mvnw? test).*" );
             if (status.equals("completed")) completed++;
             lines.append(status.equals("completed") ? "[x] " : status.equals("in_progress") ? "[>] " : "[ ] ")
                     .append(content)
+                    .append(acceptance.isEmpty() ? "" : " → " + acceptance)
                     .append('\n');
         }
         if (running > 1) return new Result(false, "同一时间最多一项为 in_progress");
-        return new Result(true, "待办已更新（已完成 " + completed + "/" + todos.size() + "）：\n" + lines);
+        return new Result(
+                true,
+                "待办已更新（已完成 " + completed + "/" + todos.size() + "）：\n" + lines,
+                List.of(),
+                completed < todos.size() ? Evidence.PLAN_OPEN : testRequired ? Evidence.PLAN_NEEDS_TEST : Evidence.PLAN_DONE);
     }
 }

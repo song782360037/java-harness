@@ -110,14 +110,20 @@ public final class ReviewWorkspaceTools implements WorkspaceTools {
                     args.get("new_text").asText(),
                     replaceAll);
             return switch (change.status()) {
-                case "APPLIED" -> new Result(
-                        true,
-                        ("delete".equals(change.operation()) ? "已删除文件 " : "已写入文件 ")
-                                + change.path() + "（修改 " + change.id() + "），用户可在差异卡片中撤销。后续读取会看到最新磁盘状态。");
-                case "PENDING" -> new Result(
-                        true,
-                        "已保存待审核修改 " + change.id() + "，文件：" + change.path() + "。文件尚未修改；任务完成后请用户在差异卡片中应用或拒绝。"
-                                + (change.detail().isEmpty() ? "" : "（" + change.detail() + "）"));
+                case "APPLIED" ->
+                    new Result(
+                            true,
+                            ("delete".equals(change.operation()) ? "已删除文件 " : "已写入文件 ") + change.path() + "（修改 "
+                                    + change.id() + "），用户可在差异卡片中撤销。后续读取会看到最新磁盘状态。",
+                            List.of(),
+                            Evidence.APPLIED);
+                case "PENDING" ->
+                    new Result(
+                            true,
+                            "已保存待审核修改 " + change.id() + "，文件：" + change.path() + "。文件尚未修改；任务完成后请用户在差异卡片中应用或拒绝。"
+                                    + (change.detail().isEmpty() ? "" : "（" + change.detail() + "）"),
+                            List.of(),
+                            Evidence.PENDING);
                 default -> new Result(false, "修改 " + change.id() + " 未写入：" + change.detail());
             };
         } catch (HarnessException error) {

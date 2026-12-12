@@ -180,6 +180,156 @@ class ToolLoopTest {
     }
 
     @Test
+    void distinctReadsOverlapButFinishBeforeSerialWorkAndKeepWireOrder() {
+        var both = new CountDownLatch(2);
+        var completed = new AtomicInteger();
+        WorkspaceTools batch = new WorkspaceTools() {
+            public String workspace() {
+                return tools.workspace();
+            }
+
+            public List<ToolDefinition> definitions() {
+                return List.of(
+                        new ToolDefinition(
+                                "read_file", "read", java.util.Map.of(), ToolDefinition.Policy.PARALLEL_READ),
+                        new ToolDefinition("serial", "serial", java.util.Map.of()));
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancellation) throws Exception {
+                if (call.name().equals("serial")) assertThat(completed.get()).isEqualTo(2);
+                else {
+                    both.countDown();
+                    assertThat(both.await(2, TimeUnit.SECONDS)).isTrue();
+                    completed.incrementAndGet();
+                }
+                return new Result(true, call.id());
+            }
+        };
+        var provider = model((request, cancel) -> request.step() == 1
+                ? new ModelTurn(
+                        "", List.of(readLine("left", 1), readLine("right", 2), new ToolCall("end", "serial", "{}")))
+                : answer());
+        try (var engine = engine(provider, batch, 8, 32000)) {
+            var run = settled(submit(engine, store.createSession("batch").id()));
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(requests.getLast().messages().subList(2, 5))
+                    .extracting(ModelMessage::content)
+                    .containsExactly("left", "right", "end");
+        }
+    }
+
+    @Test
+    void discoveryOnlyAuthorizesMatchingToolsOnTheFollowingStep() {
+        var invoked = new CopyOnWriteArrayList<String>();
+        WorkspaceTools plugins = new WorkspaceTools() {
+            public String workspace() {
+                return tools.workspace();
+            }
+
+            public List<ToolDefinition> definitions() {
+                return java.util.stream.IntStream.range(0, 150)
+                        .mapToObj(index -> new ToolDefinition(
+                                "plugin_" + index,
+                                "lookup " + index,
+                                java.util.Map.of("type", "object"),
+                                ToolDefinition.Policy.DISCOVERABLE))
+                        .toList();
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancellation) {
+                invoked.add(call.id());
+                return new Result(true, "ok");
+            }
+        };
+        var provider = model((request, cancel) -> switch (request.step()) {
+            case 1 ->
+                new ModelTurn(
+                        "",
+                        List.of(
+                                new ToolCall("discover", "search_tools", "{\"query\":\"lookup 149\"}"),
+                                new ToolCall("early", "plugin_149", "{}")));
+            case 2 ->
+                new ModelTurn(
+                        "",
+                        List.of(
+                                new ToolCall("allowed", "plugin_149", "{}"),
+                                new ToolCall("hidden", "plugin_100", "{}")));
+            default -> answer();
+        });
+        try (var engine = engine(provider, plugins, 8, 32000)) {
+            var run = settled(submit(engine, store.createSession("catalog").id()));
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(invoked).containsExactly("allowed");
+            assertThat(requests.getLast().tools()).extracting(ToolDefinition::name).doesNotContain("plugin_149");
+            assertThat(requests.getFirst().tools())
+                    .extracting(ToolDefinition::name)
+                    .contains("search_tools")
+                    .doesNotContain("plugin_149");
+            assertThat(requests.get(1).tools())
+                    .extracting(ToolDefinition::name)
+                    .contains("plugin_149")
+                    .doesNotContain("plugin_100");
+        }
+    }
+
+    @Test
+    void failedVerificationRequiresCorrectionWithoutPublishingTheRejectedAnswer() {
+        var attempts = new AtomicInteger();
+        WorkspaceTools checks = new WorkspaceTools() {
+            public String workspace() {
+                return tools.workspace();
+            }
+
+            public List<ToolDefinition> definitions() {
+                return List.of(new ToolDefinition("verify", "test", java.util.Map.of()));
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancellation) {
+                boolean passed = attempts.incrementAndGet() == 2;
+                return new Result(
+                        passed,
+                        passed ? "ok" : "failure",
+                        List.of(),
+                        passed ? Evidence.TEST_OK : Evidence.TEST_FAILED);
+            }
+        };
+        var provider = model((request, cancel) -> switch (request.step()) {
+            case 1, 3 -> new ModelTurn("", List.of(new ToolCall("check" + request.step(), "verify", "{}")));
+            case 2 -> new ModelTurn("测试全部通过，错误声明", List.of());
+            default -> new ModelTurn("复测通过", List.of());
+        });
+        try (var engine = engine(provider, checks, 8, 32000)) {
+            var run = settled(submit(engine, store.createSession("verification").id()));
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(run.output()).isEqualTo("复测通过");
+            assertThat(requests.get(2).instructions()).contains("执行证据冲突");
+            assertThat(attempts.get()).isEqualTo(2);
+            ModelMessage.validate(store.conversation(run.id()), false);
+        }
+    }
+
+    @Test
+    void pendingPlanCannotBeReportedAsFinishedTwice() {
+        var todo = new dev.javaharness.adapters.todo.TodoWorkspaceTools(tools);
+        var provider = model((request, cancel) -> request.step() == 1
+                ? new ModelTurn(
+                        "",
+                        List.of(
+                                new ToolCall(
+                                        "plan",
+                                        "update_todos",
+                                        "{\"todos\":[{\"content\":\"检查\",\"status\":\"in_progress\",\"acceptance\":\"输出正确\"}]}")))
+                : new ModelTurn("全部完成", List.of()));
+        try (var engine = engine(provider, todo, 8, 32000)) {
+            var run = settled(submit(engine, store.createSession("plan").id()));
+            assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+            assertThat(run.output()).doesNotContain("全部完成");
+            assertThat(requests).hasSize(3);
+            assertThat(store.tools(run.id()).getFirst().output()).contains("检查 → 输出正确");
+        }
+    }
+
+    @Test
     void toolFailureIsPairedAndReturnedToModelForCorrection() {
         var model = model((request, cancel) -> switch (request.step()) {
             case 1 -> new ModelTurn("", List.of(new ToolCall("bad", "read_file", "{\"path\":\"../outside\"}")));

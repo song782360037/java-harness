@@ -419,7 +419,7 @@ public final class SettingsService implements RunConfigurationSource {
                 if (questions != null) tools = new QuestionWorkspaceTools(tools, questions);
                 if (webSearch != null
                         && !tools.definitions().isEmpty()
-                        && tools.definitions().size() <= 126) {
+                        && dev.javaharness.spi.tool.ToolDefinition.visibleCount(tools.definitions()) <= 126) {
                     tools = new BotWebTools(tools, webSearch);
                 }
                 return tools;
@@ -460,7 +460,7 @@ public final class SettingsService implements RunConfigurationSource {
             public WorkspaceTools open(String runId, WorkspaceTools local, ModelProvider.Cancellation cancellation)
                     throws Exception {
                 WorkspaceTools tools = extension.open(runId, local, cancellation);
-                if (!tools.definitions().isEmpty() && tools.definitions().size() < 128) {
+                if (!tools.definitions().isEmpty() && dev.javaharness.spi.tool.ToolDefinition.visibleCount(tools.definitions()) < 128) {
                     return new ImNotificationTools(tools, notifier);
                 }
                 return tools;

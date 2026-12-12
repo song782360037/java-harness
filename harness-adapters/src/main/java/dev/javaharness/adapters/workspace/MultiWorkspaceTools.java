@@ -60,7 +60,8 @@ public final class MultiWorkspaceTools implements WorkspaceTools {
                                         + directoryList(),
                                 json.convertValue(
                                         parameters,
-                                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {})));
+                                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}),
+                                definition.policy()));
             }
         return List.copyOf(definitions.values());
     }
@@ -100,6 +101,8 @@ public final class MultiWorkspaceTools implements WorkspaceTools {
         return new Result(
                 result.success(),
                 "目录 @" + (index + 1) + "："
-                        + WorkspaceRoots.directories(workspace).get(index) + "\n" + result.output());
+                        + WorkspaceRoots.directories(workspace).get(index) + "\n" + result.output(),
+                result.images(),
+                result.evidence());
     }
 }

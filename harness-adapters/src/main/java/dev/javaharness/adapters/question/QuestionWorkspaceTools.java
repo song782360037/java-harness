@@ -37,7 +37,7 @@ public final class QuestionWorkspaceTools implements WorkspaceTools {
     public List<ToolDefinition> definitions() {
         var definitions = new ArrayList<>(delegate.definitions());
         // Providers commonly reject more than 128 tools; a same-named tool below keeps its own name.
-        if (definitions.isEmpty() || definitions.size() >= 128 || owned()) return definitions;
+        if (definitions.isEmpty() || ToolDefinition.visibleCount(definitions) >= 128 || owned()) return definitions;
         definitions.add(new ToolDefinition(
                 ASK,
                 "Ask the user one multiple-choice question and WAIT for the answer. Use it only when a decision "

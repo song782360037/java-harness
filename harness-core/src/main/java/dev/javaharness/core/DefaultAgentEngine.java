@@ -52,6 +52,16 @@ public final class DefaultAgentEngine implements AgentEngine {
     static final class Task {
         Thread thread;
         RunStatus stopReason;
+        WorkspaceTools.Evidence changes = WorkspaceTools.Evidence.NONE;
+
+        /** Keep durable change outcomes even if a child is cancelled before its final answer. */
+        void trackChange(WorkspaceTools.Evidence evidence) {
+            if (evidence == WorkspaceTools.Evidence.PENDING || evidence == WorkspaceTools.Evidence.APPLIED)
+                changes = changes == WorkspaceTools.Evidence.NONE || changes == evidence
+                        ? evidence
+                        : WorkspaceTools.Evidence.MIXED;
+        }
+
         final StringBuilder pendingText = new StringBuilder();
 
         /** Called under the engine lock, before cancellation or at the end of a stream. */

@@ -100,7 +100,7 @@ public final class BrowserWorkspaceTools implements WorkspaceTools {
         var existingNames = new HashSet<String>();
         for (ToolDefinition def : existing) existingNames.add(def.name());
         for (ToolDefinition def : browserToolDefinitions()) {
-            if (existing.size() >= 128) break;
+            if (ToolDefinition.visibleCount(existing) >= 128) break;
             if (existingNames.add(def.name())) existing.add(def);
         }
         return List.copyOf(existing);

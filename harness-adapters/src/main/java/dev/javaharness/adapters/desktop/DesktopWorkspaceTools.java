@@ -120,7 +120,7 @@ public final class DesktopWorkspaceTools implements WorkspaceTools {
         for (ToolDefinition def : existing) existingNames.add(def.name());
         List<ToolDefinition> desktopDefs = desktopDefinitions(writesAllowed);
         for (ToolDefinition def : desktopDefs) {
-            if (existing.size() >= 128) break;
+            if (ToolDefinition.visibleCount(existing) >= 128) break;
             if (!existingNames.contains(def.name())) {
                 existing.add(def);
                 existingNames.add(def.name());

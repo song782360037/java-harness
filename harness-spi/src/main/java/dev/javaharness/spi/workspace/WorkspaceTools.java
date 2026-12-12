@@ -8,7 +8,25 @@ import java.util.List;
 
 /** 运行可在工作区上执行的工具集合，实现通常以装饰器方式逐层叠加。 */
 public interface WorkspaceTools {
-    record Result(boolean success, String output, List<ModelImage> images) {
+    enum Evidence {
+        NONE,
+        PLAN_OPEN,
+        PLAN_DONE,
+        PLAN_NEEDS_TEST,
+        PENDING,
+        APPLIED,
+        MIXED,
+        TEST_OK,
+        TEST_FAILED,
+        COMMAND_OK,
+        COMMAND_FAILED
+    }
+
+    record Result(boolean success, String output, List<ModelImage> images, Evidence evidence) {
+        public Result(boolean success, String output, List<ModelImage> images) {
+            this(success, output, images, Evidence.NONE);
+        }
+
         public Result(boolean success, String output) {
             this(success, output, List.of());
         }
