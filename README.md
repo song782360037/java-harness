@@ -4,9 +4,11 @@
 
 # Java Harness
 
+简体中文 · [English](README.en.md)
+
 **本地优先的 AI 编程工作台**
 
-用你自己的模型，在你自己的电脑上编程、带一个 Bot 团队、远程指挥任务 —— 代码、记忆和密钥都留在本机。
+连接你选择的模型，在本机编写代码、审阅 Git 变更，或让多个 Bot 分工处理任务。
 
 <p>
   <a href="https://github.com/song782360037/java-harness/actions/workflows/build.yml"><img src="https://github.com/song782360037/java-harness/actions/workflows/build.yml/badge.svg" alt="Build" /></a>
@@ -20,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#30秒看懂">30 秒看懂</a> ·
+  <a href="#30-秒看懂">30 秒看懂</a> ·
   <a href="#演示视频">演示视频</a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#核心能力">核心能力</a> ·
@@ -50,7 +52,7 @@
 **先说清楚：**
 
 - 桌面客户端内置精简 JRE，**不用预装 JDK**；从源码构建才需要 JDK 21。
-- 主服务默认只监听 `127.0.0.1`，会话、记忆、加密凭据存在本机 H2 数据库。
+- 主服务默认只监听 `127.0.0.1`。会话和记忆保存在本机，远程模型、外部工具和消息渠道会接收任务所需的数据。
 - 它不是操作系统级安全沙箱，命令仍以当前系统账户权限运行，别在不信任的仓库里开完全访问模式。
 
 ## 演示视频
@@ -250,7 +252,7 @@ java-harness/
 A：不用。下载桌面客户端就能直接用，内置精简 JRE。只有从源码构建才需要 JDK 21 和 Node.js 22.12+。
 
 **Q：我的代码和对话会上传到云端吗？**
-A：不会。主服务只监听 `127.0.0.1`，会话、记忆、凭据存在本机 H2 数据库。唯一会发出去的是你配置的模型提供商调用，取决于你选的模型服务。
+A：取决于你选择的模型和启用的工具。远程模型可能收到对话、相关代码片段、工具结果或截图。启用外部连接器、联网工具或消息渠道也可能传输数据。处理敏感项目时，请先核对服务地址、授权范围和工作区内容。
 
 **Q：支持哪些模型？**
 A：任意兼容 OpenAI Chat Completions 接口的服务或本地模型网关，支持瞬态错误自动重试与思考强度调节。
@@ -280,25 +282,7 @@ A：能。支持按会话的 Git Worktree 隔离开发，也支持从任意历�
 
 ## 参与贡献
 
-欢迎提交 Issue 和 Pull Request！
-
-1. Fork 本仓库并基于 `master` 创建特性或修复分支。
-2. 修改完成后在本地运行完整检查：
-
-   ```bash
-   npm --prefix harness-web ci
-   npm --prefix harness-desktop ci --ignore-scripts
-   npm --prefix harness-web run typecheck
-   npm --prefix harness-web test
-   npm --prefix harness-desktop test
-   sh ./mvnw -B -ntp clean verify
-   ```
-
-3. Java 代码使用 [Spotless](https://github.com/diffplug/spotless)（`palantir-java-format`）格式化，请仅格式化改动文件，避免带入无关变更。
-4. 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/)（如 `feat: ...`、`fix: ...`、`docs: ...`）。
-5. 涉及模块架构、数据库迁移或公共 SPI 契约的改动，建议先开 Issue 讨论方案。
-
-GitHub Actions 会在 Windows 与 Linux 环境下自动运行完整构建与测试。
+欢迎提交 Issue 和 Pull Request。复现信息、分支约定和 Windows / Linux 构建命令见[贡献指南](CONTRIBUTING.md)。
 
 ## 许可证
 
