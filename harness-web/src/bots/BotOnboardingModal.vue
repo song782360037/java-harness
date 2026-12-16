@@ -48,23 +48,23 @@ watch(
 const features = [
   {
     icon: 'chat',
-    title: '聊天秒回，动手走后台',
-    desc: '对话区专注沟通与调度；查代码、写文档、跑命令自动派给后台任务，干完主动来汇报。',
+    title: '对话与后台任务',
+    desc: '查代码、写文档时可以继续聊天，完成后由 Bot 汇报。',
   },
   {
     icon: 'folder',
-    title: '专属资料库 + 可选项目工作区',
-    desc: '每个 Bot 自带资料库（自动落盘免审批）；需要改代码时再按需绑定工作区并控制审批。',
+    title: '资料库与工作区',
+    desc: '资料库自动保存，无需审批。修改项目代码前可绑定工作区并设置审批。',
   },
   {
     icon: 'wand',
-    title: '做法 SOP · 定时例行 · 小程序',
-    desc: '满意的流程一键存成「做法」，也能按天/周自动跑例行，甚至对话生成互动小程序。',
+    title: '复用工作流程',
+    desc: '将常用步骤存为做法，安排例行任务，或生成互动小程序。',
   },
   {
     icon: 'globe',
-    title: '工牌成长 & 局域网手机伴侣',
-    desc: '对话与任务积累经验升级工牌；需要离开电脑时，可在设置里按需开启局域网手机配对。',
+    title: '工牌与手机伴侣',
+    desc: '完成任务积累工牌经验。在设置里配对手机，可通过局域网继续对话。',
   },
 ]
 
@@ -116,7 +116,7 @@ function skipAll() {
       <div v-if="!hasConfiguredModel" class="bot-onboard-model-warn" role="alert">
         <div>
           <strong>尚未配置可用模型</strong>
-          <p>请先在设置中连接至少一个模型，Bot 才能开始对话与执行后台任务。</p>
+          <p>连接模型后即可对话和派发任务。</p>
         </div>
         <button type="button" class="bot-primary-btn" @click="emit('openModels')">前往配置模型</button>
       </div>
@@ -125,8 +125,8 @@ function skipAll() {
         <div class="bot-onboard-hero">
           <BotLookAvatar shape="orb" color="#276649" :size="58" :progress="0.55" show-ring interactive bling />
           <div>
-            <h2 id="bot-onboard-title">欢迎来到桌面 Bot 工作台</h2>
-            <p>这里不是普通单线聊天框，而是一支常驻桌面的数字小团队：有总管帮你派活，也有各司其职的专职助手。</p>
+            <h2 id="bot-onboard-title">认识你的 Bot 团队</h2>
+            <p>把任务交给总管分配，也可以直接找对应的助手。</p>
           </div>
         </div>
 
@@ -141,7 +141,7 @@ function skipAll() {
         </div>
 
         <footer class="bot-onboard-foot">
-          <span class="bot-onboard-hint">随时可从左下角「使用指南」重新打开本向导</span>
+          <span class="bot-onboard-hint">可从团队列表底部重新打开指南</span>
           <div class="bot-onboard-foot-actions">
             <button type="button" class="bot-ghost-btn" :disabled="busy" @click="skipAll">
               {{ revisiting ? '知道了' : '先用默认团队' }}

@@ -1,6 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { emptyDraft, executionState, scheduleLabel } from '../src/automations.ts'
+import { automationTemplates, templateDraft, emptyDraft, executionState, scheduleLabel } from '../src/automations.ts'
+
+test('templates preserve workspace, model and manual approval and start as independent drafts', () => {
+  const drafts = automationTemplates.map(item => templateDraft(item, 'repo', 'profile'))
+  assert.deepEqual(drafts.map(scheduleLabel), ['工作日 09:00', '每周五 16:00', '仅手动运行'])
+  for (const draft of drafts) {
+    assert.equal(draft.workspaceId, 'repo')
+    assert.equal(draft.modelProfileId, 'profile')
+    assert.equal(draft.allowCommands, false)
+    assert.equal(draft.approvalMode, 'MANUAL')
+    assert.ok(draft.prompt)
+    draft.name = ''
+  }
+  assert.ok(automationTemplates.every(item => item.name))
+})
 
 test('schedule labels describe each preset', () => {
   const base = { scheduleTime: '09:30', scheduleWeekday: 1, cron: '' }

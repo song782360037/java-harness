@@ -156,6 +156,7 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
 <template>
   <section v-if="todos.length" class="run-todos" aria-label="任务进度">
     <p class="run-todos-title">任务进度 <span>{{ todosDone }}/{{ todos.length }}</span></p>
+    <progress :value="todosDone" :max="todos.length" aria-label="已完成步骤"></progress>
     <ol>
       <li v-for="(todo, index) in todos" :key="index" :data-status="todo.status">
         <span v-if="todo.status === 'in_progress' && active" class="loading-indicator"></span>
@@ -304,6 +305,10 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
 
 <style scoped>
 .run-todos { margin-bottom: 14px; padding: 12px 15px; border: 0.5px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); font-size: var(--font-caption); }
+.run-todos progress { display: block; appearance: none; width: 100%; height: 4px; border: 0; border-radius: 4px; background: var(--border); overflow: hidden; margin-bottom: 12px; }
+.run-todos progress::-webkit-progress-bar { background: var(--border); }
+.run-todos progress::-webkit-progress-value { background: var(--accent); transition: width .2s ease; }
+.run-todos progress::-moz-progress-bar { background: var(--accent); }
 .run-todos-title { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; font-weight: 600; color: var(--text); }
 .run-todos-title span { padding: 1px 8px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .run-todos ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
@@ -315,6 +320,7 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
 .run-todos li[data-status="in_progress"] .todo-mark { border-color: var(--accent); }
 .todo-content { min-width: 0; overflow-wrap: anywhere; }
 .run-process { margin-bottom: 16px; font-size: var(--font-caption); color: var(--muted); }
+.process-toggle[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
 .process-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 10px 4px 8px; border: 0.5px solid transparent; background: color-mix(in srgb, var(--subtle) 65%, transparent); color: var(--muted); font-size: var(--font-caption); font-weight: 500; border-radius: 999px; }
 .process-toggle:hover { color: var(--text); background: var(--subtle); border-color: var(--border); }
 .process-chevron { transition: transform .18s cubic-bezier(.22, 1, .36, 1); }

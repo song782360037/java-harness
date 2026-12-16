@@ -141,6 +141,12 @@ function endPaneResize(event: PointerEvent) {
 }
 
 const showCreateDialog = ref(false)
+const recruitDialog = ref<HTMLDialogElement>()
+// 原生模态框隔离工作台，关闭后恢复招新入口的焦点。
+watch(showCreateDialog, open => {
+  if (open) recruitDialog.value?.showModal()
+  else recruitDialog.value?.close()
+}, { flush: 'post' })
 const createForm = reactive({
   name: '',
   roleSummary: '',
@@ -217,7 +223,7 @@ function onResizerKeydown(pane: 'sidebar' | 'detail' | 'dockApp', event: Keyboar
   else dockAppWidth.value = Math.max(360, Math.min(720, dockAppWidth.value - delta))
 }
 function onBotsEscape(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
   if (skillFilesModal.value) { event.preventDefault(); skillFilesModal.value = null; return }
   if (sharingEntries.value) { event.preventDefault(); sharingEntries.value = null; return }
   if (previewingFile.value) { event.preventDefault(); previewingFile.value = null; return }
@@ -265,11 +271,16 @@ async function loadWorkspace(preferBotId?: string) {
   }
 }
 
+// 切换期间卸下旧成员的操作区，忽略迟到的会话响应。
 async function loadThread(botId: string) {
   if (!botId) return
+  if (thread.value?.card.bot.id !== botId) thread.value = null
+  error.value = ''
   try {
-    thread.value = await botApi.thread(botId)
+    const next = await botApi.thread(botId)
+    if (selectedBotId.value === botId) thread.value = next
   } catch (cause) {
+    if (selectedBotId.value !== botId) return
     error.value = cause instanceof Error ? cause.message : '加载 Bot 对话失败'
   }
 }
@@ -281,6 +292,7 @@ async function selectBot(botId: string, clearBackStack = true) {
   selectedBotId.value = botId
   if (compactRosterMode.value) rosterDrawerOpen.value = false
   await loadThread(botId)
+  if (thread.value?.card.bot.id !== botId) return
   try {
     await botApi.markSeen(botId)
   } catch { /* ignore */ }
@@ -415,7 +427,9 @@ async function refreshLive() {
     const snap = await botApi.workspace()
     workspace.value = snap
     if (selectedBotId.value) {
-      thread.value = await botApi.thread(selectedBotId.value)
+      const botId = selectedBotId.value
+      const next = await botApi.thread(botId)
+      if (selectedBotId.value === botId) thread.value = next
     }
     if (inspectingTask.value) {
       try {
@@ -448,7 +462,7 @@ async function sendMessage(payload: {
   attachmentIds?: string[]
   viewingMiniAppId?: string
 }) {
-  if (!selectedBotId.value) return
+  if (!selectedBotId.value || selectedBotId.value !== thread.value?.card.bot.id) return
   sending.value = true
   error.value = ''
   try {
@@ -1111,7 +1125,7 @@ onUnmounted(() => {
         :width="compactRosterMode ? undefined : sidebarWidth"
         :draft-bot-ids="draftBotIds"
         @select="selectBot"
-        @create-bot="showCreateDialog = true"
+        @create-bot="error = ''; showCreateDialog = true"
         @create-section="createSection"
         @toggle-section="toggleSection"
         @delete-section="deleteSection"
@@ -1191,7 +1205,7 @@ onUnmounted(() => {
 
       <Transition name="ui-fade">
         <div
-          v-if="detailOpen && !dockedSideApp"
+          v-if="detailOpen && thread && !dockedSideApp"
           class="bot-drawer-scrim"
           @click="detailOpen = false"
         ></div>
@@ -1232,7 +1246,7 @@ onUnmounted(() => {
       />
       <Transition name="bot-drawer">
         <BotDetailPanel
-          v-if="detailOpen && !dockedSideApp"
+          v-if="detailOpen && thread && !dockedSideApp"
           ref="detailPanelRef"
           class="is-drawer"
           :drawer-mode="true"
@@ -1287,16 +1301,16 @@ onUnmounted(() => {
       @open-models="showGuideModal = false; emit('openModels')"
     />
 
-    <Transition name="ui-modal">
-      <div v-if="showCreateDialog" class="bot-modal-scrim" @click.self="showCreateDialog = false">
-        <form class="bot-modal is-scrollable" @submit.prevent="submitCreateBot">
+    <dialog ref="recruitDialog" class="bot-recruit" aria-label="招募新 Bot" @cancel.prevent="showCreateDialog = false" @click.self="showCreateDialog = false">
+        <form v-if="showCreateDialog" class="bot-modal is-scrollable" @submit.prevent="submitCreateBot">
           <header class="bot-modal-head">
             <h3>招募新 Bot</h3>
             <button type="button" class="icon-button" aria-label="关闭弹窗" @click="showCreateDialog = false"><UiIcon name="close" :size="16" /></button>
           </header>
           <div class="bot-modal-body">
-            <label>名称（不可含空格或 @）<input v-model="createForm.name" required maxlength="30" placeholder="例如：周报助手" /></label>
-            <label>岗位职责<input v-model="createForm.roleSummary" maxlength="200" placeholder="一句话说明它管哪一摊" /></label>
+            <p v-if="error" class="dialog-error" role="alert">{{ error }}</p>
+            <label>名称（不可含空格或 @）<input v-model="createForm.name" autofocus required maxlength="30" placeholder="例如：周报助手" /></label>
+            <label>岗位职责<input v-model="createForm.roleSummary" maxlength="200" placeholder="例如，整理每周进展和待办事项" /></label>
             <label>角色指令<textarea v-model="createForm.systemPrompt" rows="3" placeholder="工作风格、输出偏好与注意事项…"></textarea></label>
             <div class="bot-picker-group">
               <span>形象与主题色</span>
@@ -1314,8 +1328,7 @@ onUnmounted(() => {
             <button type="submit" class="is-primary">立即入职</button>
           </footer>
         </form>
-      </div>
-    </Transition>
+    </dialog>
 
     <Transition name="ui-modal">
       <div v-if="showManualTaskDialog && thread" class="bot-modal-scrim" @click.self="showManualTaskDialog = false">

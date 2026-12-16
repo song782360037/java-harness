@@ -23,6 +23,7 @@ import { finishStartupSplash, previewStartupAnimation, startupSplash } from './s
 import type { TaskActivity } from './taskActivityModel'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppSidebar from './AppSidebar.vue'
+import WorkspaceLandscape from './WorkspaceLandscape.vue'
 import ChatRunCard from './ChatRunCard.vue'
 import PluginCommandPicker from './PluginCommandPicker.vue'
 import { externalCommandAlias } from './pluginCommands'
@@ -308,6 +309,8 @@ const optimizingPrompt = ref(false)
 const optimizationError = ref('')
 const pluginCommandPicker = ref<InstanceType<typeof PluginCommandPicker>>()
 const mentionPicker = ref<InstanceType<typeof MentionPicker>>()
+const draggingFiles = ref(false)
+const dropBlocked = computed(() => optimizingPrompt.value || submitting.value || !!pending.value || loading.value || workspaceChanging.value)
 const draftAttachments = ref<DraftAttachment[]>([])
 const draftMentions = ref<FileEntry[]>([])
 const sentAttachments = ref<Attachment[]>([])
@@ -365,12 +368,24 @@ function onPromptPaste(event: ClipboardEvent) {
   event.preventDefault(); addFiles(files)
 }
 // 只接管拖入的文件，拖入文字保持输入框原有行为。
-function onComposerDragover(event: DragEvent) { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }
-function onComposerDrop(event: DragEvent) {
+function onComposerDragover(event: DragEvent) {
   if (!event.dataTransfer?.types.includes('Files')) return
   event.preventDefault()
-  if (optimizingPrompt.value || submitting.value || pending.value || loading.value || workspaceChanging.value) return
+  event.dataTransfer.dropEffect = dropBlocked.value ? 'none' : 'copy'
+  draggingFiles.value = !dropBlocked.value
+}
+// 在输入框和工具栏之间移动时保留同一落点。
+function onComposerDragleave(event: DragEvent) {
+  if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return
+  draggingFiles.value = false
+}
+function onComposerDrop(event: DragEvent) {
+  draggingFiles.value = false
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  if (dropBlocked.value) return
   addFiles(droppedFiles(event.dataTransfer.items))
+  promptInput.value?.focus({ preventScroll: true })
 }
 // 选中的文件以卡片显示在输入框上方，并从正文中删掉正在输入的 @ 文本。
 async function pickMention(entry: FileEntry) {
@@ -428,7 +443,14 @@ const suggestions = computed(() => {
     prompt: item.content,
   }))
 })
-function useSuggestion(value: string) { prompt.value = value; promptInput.value?.focus() }
+// 模板填入后光标落在末尾，便于继续补充要求。
+async function useSuggestion(value: string) {
+  prompt.value = value
+  await nextTick()
+  const input = promptInput.value
+  input?.focus()
+  input?.setSelectionRange(value.length, value.length)
+}
 // 输入框随草稿增长，超过上限后在框内滚动。
 function resizePrompt() {
   const input = promptInput.value
@@ -544,6 +566,7 @@ const loading = ref(false)
 const submitting = ref(false)
 const cancelling = ref(false)
 const pending = ref<Submission | null>(null)
+watch([activePage, showSettings, selectedId, dropBlocked], () => { draggingFiles.value = false })
 const timeline = ref<HTMLElement>()
 const awayFromLatest = ref(false)
 const current = computed(() => snapshot.value?.runs.find(isActive))
@@ -1184,7 +1207,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed, 'is-splash-revealing': splashRevealing }" :style="{ '--sidebar-width': `${sidebarWidth}px` }">
+  <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed, 'is-splash-revealing': splashRevealing, 'is-starting': startupSplash.mode !== 'none' && !splashRevealing }" :style="{ '--sidebar-width': `${sidebarWidth}px` }">
     <TaskCenter :disabled="taskNavigationBlocked" @open-task="openTask" />
     <AppSidebar
       :sessions="sessions"
@@ -1284,9 +1307,10 @@ onUnmounted(() => {
         </div>
         <div v-else-if="!snapshot?.runs.length && !launching" class="welcome">
           <div class="welcome-copy">
-            <h2>今天想推进什么？</h2>
+            <h2>今天想<span>推进什么？</span></h2>
             <p v-if="activeWorkspace" class="welcome-workspace"><UiIcon :name="activeWorkspace.icon || 'folder'" :size="15" :style="{ color: activeWorkspace.color }" /><span>{{ activeWorkspace.name }}</span></p>
           </div>
+          <WorkspaceLandscape />
         </div>
         <article v-if="launching && !snapshot?.runs.length" class="run-card">
           <div class="user-message-wrap"><p class="user-message">{{ launching.text }}</p><ul v-if="launching.attachments.length" class="message-attachments" aria-label="消息附件"><li v-for="item in launching.attachments" :key="item.key"><a :title="item.name"><img v-if="isImage(item.mediaType)" :src="`/api/attachments/${item.id}/content`" :alt="item.name" /><template v-else><UiIcon name="file" :size="15" /><span>{{ item.name }}</span></template></a></li></ul></div>
@@ -1318,15 +1342,18 @@ onUnmounted(() => {
       </div>
       <div class="composer-dock">
         <Transition name="ui-pill">
-          <button v-if="awayFromLatest && snapshot?.runs.length" type="button" class="latest-message" :class="{ 'is-live': !!current }" @click="goToLatest"><UiIcon name="down" :size="14" />{{ current ? '正在生成 · 回到最新' : '回到最新' }}</button>
+          <button v-if="awayFromLatest && snapshot?.runs.length" type="button" class="latest-message" :class="{ 'is-live': !!current }" @click="goToLatest"><UiIcon name="down" :size="14" />{{ current ? '正在生成，回到最新' : '回到最新' }}</button>
         </Transition>
-        <form class="composer" @submit.prevent="send" @dragover="onComposerDragover" @drop="onComposerDrop">
+        <form class="composer" @submit.prevent="send" @dragover="onComposerDragover" @dragleave="onComposerDragleave" @drop="onComposerDrop">
+          <Transition name="ui-fade">
+            <div v-if="draggingFiles" class="composer-drop" role="status"><UiIcon name="paperclip" :size="22" />松开以添加附件</div>
+          </Transition>
           <label class="sr-only" for="prompt">输入问题</label>
           <PluginCommandPicker ref="pluginCommandPicker" :session-id="snapshot?.session.id" :workspace-id="snapshot?.session.workspaceId" :disabled="optimizingPrompt || !!current || submitting || !!pending || loading || workspaceChanging || showSettings" :text="prompt" :input="promptInput" :agents="externalAgents" @select="prompt = $event" />
           <MentionPicker ref="mentionPicker" :session-id="snapshot?.session.id" :workspace-id="snapshot?.session.workspaceId" :workspace="!!snapshot?.session.workspace" :multi-root="multiRoot" :disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging || showSettings" :text="prompt" :input="promptInput" @select="pickMention" />
           <ComposerAttachments :items="draftAttachments" :mentions="draftMentions" :multi-root="multiRoot" :disabled="optimizingPrompt || submitting || !!pending" @remove="removeAttachment" @remove-mention="removeMention" />
           <div class="composer-input">
-            <textarea id="prompt" @input="resizePrompt" @paste="onPromptPaste" ref="promptInput" v-model="prompt" :placeholder="snapshot?.session.workspace ? '询问项目，@ 引用文件，/ 选择命令…' : '描述你的问题，可粘贴图片，/ 选择命令…'" :disabled="optimizingPrompt || !!pending || submitting || loading || workspaceChanging" :aria-describedby="optimizationError ? 'prompt-optimization-error' : undefined" rows="1" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="pluginCommandPicker?.open || mentionPicker?.open || false" :aria-controls="pluginCommandPicker?.activeId ? 'plugin-command-options' : mentionPicker?.activeId ? 'file-mention-options' : undefined" :aria-activedescendant="pluginCommandPicker?.activeId || mentionPicker?.activeId" @keydown="onPromptKeydown" />
+            <textarea id="prompt" aria-label="输入任务" @input="resizePrompt" @paste="onPromptPaste" ref="promptInput" v-model="prompt" :placeholder="snapshot?.session.workspace ? '询问项目，@ 引用文件，/ 选择命令…' : '描述你的问题，可粘贴图片，/ 选择命令…'" :disabled="optimizingPrompt || !!pending || submitting || loading || workspaceChanging" :aria-describedby="optimizationError ? 'prompt-optimization-error' : undefined" rows="1" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="pluginCommandPicker?.open || mentionPicker?.open || false" :aria-controls="pluginCommandPicker?.activeId ? 'plugin-command-options' : mentionPicker?.activeId ? 'file-mention-options' : undefined" :aria-activedescendant="pluginCommandPicker?.activeId || mentionPicker?.activeId" @keydown="onPromptKeydown" />
             <div v-if="optimizingPrompt" class="prompt-optimization-status" role="status"><span class="loading-indicator" aria-hidden="true"></span><span>正在优化提示词…</span><button type="button" class="prompt-optimization-cancel" @click="promptOptimizer?.cancel()">取消</button></div>
           </div>
           <p v-if="optimizationError" id="prompt-optimization-error" class="prompt-optimization-error" role="alert">{{ optimizationError }}</p>
@@ -1345,7 +1372,7 @@ onUnmounted(() => {
           <p v-else-if="!pending && !externalComposer && !model?.configured && !loading" class="configuration-hint"><span>连接一个模型，即可开始对话</span><button type="button" @click="openSettings('models')">配置模型 <UiIcon name="chevron" :size="12" /></button></p>
           <span class="composer-shortcut-hint">{{ sendShortcutHint }}</span>
         </div>
-        <div v-if="!snapshot?.runs.length && !loading && !launching" class="suggestion-list"><button v-for="item in suggestions" :key="item.title" :disabled="optimizingPrompt || submitting || !!pending" @click="useSuggestion(item.prompt)"><UiIcon :name="item.icon" :size="18" /><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><UiIcon class="suggestion-arrow" name="chevron" :size="13" /></button></div>
+        <div v-if="!snapshot?.runs.length && !loading && !launching && !prompt" class="suggestion-list"><button v-for="item in suggestions" :key="item.title" :disabled="optimizingPrompt || submitting || !!pending" @click="useSuggestion(item.prompt)"><UiIcon :name="item.icon" :size="18" /><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><UiIcon class="suggestion-arrow" name="chevron" :size="13" /></button></div>
       </div>
       </div>
       <Transition name="ui-slide-right">

@@ -100,9 +100,25 @@ function submitSection() {
   addingSection.value = false
 }
 
+// 搜索框直接进入首个结果，输入法确认键留给系统。
+function onSearchKey(event: KeyboardEvent) {
+  if (event.isComposing || !search.value.trim()) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    search.value = ''
+    return
+  }
+  if (event.key !== 'Enter' && event.key !== 'ArrowDown') return
+  const first = (event.currentTarget as HTMLElement).closest('.bot-roster')?.querySelector<HTMLButtonElement>('button.bot-row')
+  if (!first) return
+  event.preventDefault()
+  first.focus()
+  if (event.key === 'Enter') first.click()
+}
+
 function onRowEnter(card: BotCard, event: MouseEvent) {
   clearTimeout(hoverTimer)
-  if (contextMenu.value || renamingBotId.value) return
+  if (contextMenu.value || renamingBotId.value || window.matchMedia('(hover: none), (max-width: 720px)').matches) return
   const el = event.currentTarget as HTMLElement
   hoverTimer = window.setTimeout(() => {
     const rect = el.getBoundingClientRect()
@@ -112,7 +128,7 @@ function onRowEnter(card: BotCard, event: MouseEvent) {
       ? { left, top: Math.max(12, rect.top) }
       : { left, bottom: Math.max(12, window.innerHeight - rect.bottom) }
     hovered.value = { card, anchor }
-  }, 360)
+  }, 560)
 }
 
 function onRowLeave() {
@@ -260,7 +276,7 @@ function rowSubtitle(card: BotCard): string {
     <div class="bot-roster-controls">
       <div class="bot-search-box">
         <UiIcon name="search" :size="14" />
-        <input v-model="search" placeholder="搜索 Bot 或近况" aria-label="搜索 Bot" />
+        <input v-model="search" placeholder="搜索 Bot 或近况" aria-label="搜索 Bot" @keydown="onSearchKey" />
         <button v-if="search" type="button" class="icon-button" aria-label="清空搜索" @click="search = ''">
           <UiIcon name="close" :size="12" />
         </button>
@@ -320,7 +336,7 @@ function rowSubtitle(card: BotCard): string {
       </form>
     </div>
 
-    <div class="bot-roster-list">
+    <div class="bot-roster-list" @pointerdown="onRowLeave" @scroll.passive="onRowLeave">
       <div v-if="hasActiveFilter && !filteredBots.length" class="bot-roster-empty">
         <p>没有匹配的 Bot</p>
         <button type="button" class="bot-mini-btn" @click="clearFilters">清空筛选</button>
@@ -328,7 +344,7 @@ function rowSubtitle(card: BotCard): string {
 
       <!-- Pinned & Main -->
       <div v-if="pinnedBots.length" class="bot-group">
-        <div class="bot-group-label">置顶与总管</div>
+        <div class="bot-group-label">置顶成员</div>
         <button
           v-for="card in pinnedBots"
           :key="card.bot.id"

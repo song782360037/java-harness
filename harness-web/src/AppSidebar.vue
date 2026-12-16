@@ -43,6 +43,10 @@ const emit = defineEmits<{
 
 const sessionSearch = ref('')
 const contentHits = ref<SessionSearchHit[]>([])
+const searching = ref(false)
+const searchFailed = ref(false)
+const sessionList = ref<HTMLElement>()
+const searchInput = ref<HTMLInputElement>()
 let contentSearchTimer: number | undefined
 let contentSearchRevision = 0
 const contentSnippets = computed(() => {
@@ -59,18 +63,19 @@ const contentSnippets = computed(() => {
 watch(sessionSearch, value => {
   clearTimeout(contentSearchTimer)
   const trimmed = value.trim()
-  if (!trimmed) {
-    contentSearchRevision++
-    contentHits.value = []
-    return
-  }
   const currentRevision = ++contentSearchRevision
+  contentHits.value = []
+  searchFailed.value = false
+  searching.value = !!trimmed
+  if (!trimmed) return
   contentSearchTimer = window.setTimeout(async () => {
     try {
       const hits = await api<SessionSearchHit[]>(`/sessions/search?q=${encodeURIComponent(trimmed)}&limit=20`)
       if (currentRevision === contentSearchRevision) contentHits.value = hits
     } catch {
-      if (currentRevision === contentSearchRevision) contentHits.value = []
+      if (currentRevision === contentSearchRevision) searchFailed.value = true
+    } finally {
+      if (currentRevision === contentSearchRevision) searching.value = false
     }
   }, 220)
 })
@@ -169,8 +174,36 @@ function navigateSessionMenu(event: KeyboardEvent) {
   options[next]?.focus()
 }
 
+// 按实际显示顺序定位结果，保留输入法选词和按钮原生回车行为。
+function navigateResults(event: KeyboardEvent) {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !sessionSearch.value.trim()) return
+  if (!['Enter', 'ArrowDown', 'ArrowUp'].includes(event.key)) return
+  const input = event.target === searchInput.value
+  if (!input && !(event.target as HTMLElement).matches('.session-item')) return
+  const items = Array.from(sessionList.value?.querySelectorAll<HTMLButtonElement>('.session-item:enabled') ?? [])
+  if (!items.length) return
+  if (event.key === 'Enter' && input) {
+    event.preventDefault()
+    items[0].click()
+    return
+  }
+  if (event.key === 'Enter') return
+  event.preventDefault()
+  const index = items.indexOf(event.target as HTMLButtonElement)
+  const next = event.key === 'ArrowDown' ? index + 1 : input ? items.length - 1 : index - 1
+  if (next < 0) searchInput.value?.focus()
+  else items[Math.min(next, items.length - 1)]?.focus()
+}
+
+// 第一次 Esc 清空搜索，空查询时沿用侧栏的关闭行为。
+function clearSessionSearch(event: KeyboardEvent) {
+  if (!sessionSearch.value || event.isComposing) return
+  event.preventDefault()
+  sessionSearch.value = ''
+}
+
 function onEscape(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
   if (sessionMenuId.value) { event.preventDefault(); closeSessionMenu(true); return }
   if (props.isMobile) emit('update:collapsed', true)
 }
@@ -226,10 +259,15 @@ onUnmounted(() => {
 <template>
   <Transition name="ui-fade"><button v-if="!collapsed && !showSettings" class="sidebar-scrim" aria-label="关闭会话侧栏" @click="emit('update:collapsed', true)"></button></Transition>
   <aside v-show="!showSettings" class="sidebar" :inert="collapsed || undefined">
-    <div class="sidebar-primary"><button class="new-session" :disabled="loading || submitting || settingsBusy || workspaceChanging" @click="emit('createSession')"><UiIcon name="plus" :size="17" /><span>新的任务</span></button><button class="icon-button collapse-sidebar" aria-label="收起侧栏" title="收起侧栏" @click="emit('update:collapsed', true)"><UiIcon name="panel" :size="16" /></button></div>
+    <div class="sidebar-primary">
+      <img src="/harness-icon.svg" width="26" height="26" alt="" /><strong>Harness</strong>
+      <button class="icon-button collapse-sidebar" aria-label="收起侧栏" title="收起侧栏" @click="emit('update:collapsed', true)"><UiIcon name="panel" :size="16" /></button>
+    </div>
+    <button class="new-session" :disabled="loading || submitting || settingsBusy || workspaceChanging" @click="emit('createSession')"><UiIcon name="plus" :size="17" /><span>新建任务</span></button>
     <nav class="sidebar-links" aria-label="功能"><button class="sidebar-link" :aria-current="activePage === 'bots' ? 'page' : undefined" :disabled="settingsBusy || workspaceChanging" @click="emit('openBots')"><UiIcon name="cube" :size="16" /><span>Bot</span><span v-if="activeBotCount" class="sidebar-link-badge" :aria-label="`${activeBotCount} 个 Bot 任务进行中`">{{ activeBotCount }}</span></button><button class="sidebar-link" :aria-current="activePage === 'automations' ? 'page' : undefined" :disabled="settingsBusy || workspaceChanging" @click="emit('openAutomations')"><UiIcon name="clock" :size="16" /><span>自动化</span></button><button class="sidebar-link" :aria-current="activePage === 'memories' ? 'page' : undefined" :disabled="settingsBusy || workspaceChanging" @click="emit('openMemories')"><UiIcon name="memory" :size="16" /><span>记忆</span></button><button class="sidebar-link" :aria-current="activePage === 'flows' ? 'page' : undefined" :disabled="settingsBusy || workspaceChanging" @click="emit('openFlows')"><UiIcon name="branch" :size="16" /><span>流水线</span><span v-if="waitingFlowCount" class="sidebar-link-badge" :aria-label="`${waitingFlowCount} 件流水线事项待处理`">{{ waitingFlowCount }}</span></button></nav>
-    <label class="session-search"><UiIcon name="search" :size="16" /><input v-model="sessionSearch" placeholder="搜索会话或正文" aria-label="搜索会话或正文" /><button v-if="sessionSearch" class="icon-button" aria-label="清空搜索" @click="sessionSearch = ''"><UiIcon name="close" :size="14" /></button></label>
-    <nav class="session-navigation" aria-label="会话列表">
+    <label class="session-search"><UiIcon name="search" :size="16" /><input ref="searchInput" v-model="sessionSearch" @keydown="navigateResults" @keydown.esc="clearSessionSearch" placeholder="搜索会话或正文" aria-label="搜索会话或正文" /><span v-if="searching" class="loading-indicator" role="status" aria-label="正在搜索正文"></span><button v-if="sessionSearch" class="icon-button" aria-label="清空搜索" @click="sessionSearch = ''; searchInput?.focus()"><UiIcon name="close" :size="14" /></button></label>
+    <nav ref="sessionList" class="session-navigation" aria-label="会话列表" @keydown="navigateResults">
+      <p v-if="searchFailed" class="session-section-label" role="status">正文搜索失败，仅显示本地匹配</p>
       <div v-if="sessionGroups.length" class="session-section-label">工作区</div>
       <section v-for="[path, group] in sessionGroups" :key="path" class="session-group" :class="{ collapsed: collapsedGroups.has(path) && !sessionSearch }">
         <h2 class="workspace-group-heading"><button class="group-toggle" :title="group.directories.join('\n') || group.label" :aria-expanded="!collapsedGroups.has(path) || !!sessionSearch" @click="toggleGroup(path)"><UiIcon class="group-chevron" name="chevron" :size="12" /><UiIcon v-if="path" :name="group.icon" :style="{ color: group.color }" :size="16" /><span>{{ group.label }}</span><span v-if="collapsedGroups.has(path) && !sessionSearch && group.sessions.length" class="group-count">{{ group.sessions.length }}</span></button><button v-if="path" class="icon-button workspace-add" :disabled="loading || submitting || workspaceChanging" :aria-label="`在 ${group.label} 新建会话`" title="新建会话" @click="emit('createWorkspaceSession', path)"><UiIcon name="plus" :size="14" /></button></h2>
@@ -238,9 +276,9 @@ onUnmounted(() => {
           <button class="icon-button session-more" :disabled="loading || workspaceChanging" :aria-label="`更多操作：${session.title}`" title="更多操作" aria-haspopup="menu" :aria-expanded="sessionMenuId === session.id" :aria-controls="sessionMenuId === session.id ? `session-menu-${session.id}` : undefined" @click="toggleSessionMenu(session, $event)"><UiIcon name="more" :size="16" /></button>
         </div>
       </section>
-      <div v-if="!sessionGroups.length && sessionSearch" class="sidebar-empty"><UiIcon name="search" :size="22" /><p>没有匹配的会话</p></div>
+      <div v-if="!sessionGroups.length && sessionSearch.trim() && !searching && !searchFailed" class="sidebar-empty" role="status"><UiIcon name="search" :size="22" /><p>没有匹配的会话</p></div>
     </nav>
-    <div class="sidebar-footer"><button class="settings-entry" :disabled="settingsBusy || workspaceChanging" @click="emit('openSettings')" title="设置与偏好"><img class="sidebar-avatar" src="/harness-icon.svg" width="20" height="20" alt="" /><span>本地工作台</span><UiIcon name="settings" :size="16" /></button></div>
+    <div class="sidebar-footer"><button class="settings-entry" :disabled="settingsBusy || workspaceChanging" @click="emit('openSettings')" title="设置与偏好"><UiIcon name="settings" :size="17" /><span>设置与偏好</span></button></div>
     <SidebarResize v-if="!isMobile && !collapsed && !showSettings" :width="width" @update:width="emit('update:width', $event)" />
   </aside>
   <Teleport to="body">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { api, approvalModeLabel, approvalModeOptions, effortLabel, reasoningOptions, type ModelProfile, type Workspace } from './api'
-import { emptyDraft, executionState, formatTime, scheduleLabel, scheduleOptions, triggerLabel, weekdays,
+import { automationTemplates, templateDraft, emptyDraft, executionState, formatTime, scheduleLabel, scheduleOptions, triggerLabel, weekdays,
   type Automation, type AutomationDraft, type AutomationExecution } from './automations'
 import type { FlowSummary } from './flows'
 import UiIcon from './UiIcon.vue'
@@ -9,6 +9,7 @@ import TaskCenterButton from './TaskCenterButton.vue'
 const props = defineProps<{ workspaces: Workspace[]; profiles: ModelProfile[]; sidebarCollapsed: boolean; defaultWorkspaceId: string; defaultProfileId: string }>()
 const emit = defineEmits<{ openSession: [id: string]; openFlow: [flowId: string, itemId?: string]; expandSidebar: [] }>()
 const automations = ref<Automation[]>([])
+const projectTemplate = ref(false)
 const flows = ref<FlowSummary[]>([])
 const selectedId = ref('')
 const selected = computed(() => automations.value.find(item => item.id === selectedId.value))
@@ -52,9 +53,12 @@ async function select(id: string) {
   selectedId.value = id; confirmingDelete.value = false; history.value = []; historyLoaded.value = false
   await load()
 }
-async function openEditor(value?: Automation) {
+async function openEditor(value?: Automation, template?: typeof automationTemplates[number]) {
   editingId.value = value?.id ?? ''
-  form.value = value ? toDraft(value) : emptyDraft(props.defaultWorkspaceId, props.defaultProfileId)
+  projectTemplate.value = !!template
+  form.value = value ? toDraft(value)
+    : template ? templateDraft(template, props.defaultWorkspaceId, props.defaultProfileId)
+    : emptyDraft(props.defaultWorkspaceId, props.defaultProfileId)
   targetKind.value = form.value.flowId ? 'flow' : 'session'
   formError.value = ''
   editorTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -137,7 +141,14 @@ onUnmounted(() => window.clearInterval(pollTimer))
       <div v-else-if="!automations.length" class="automations-empty">
         <UiIcon name="clock" :size="26" />
         <h2>按计划自动推进工作</h2>
-        <p>设定时间与提示词，或绑定一条固定流水线，让每日巡检、审查或汇总按计划自动运行并在这里追踪结果。</p>
+        <p>选择模板调整时间和任务内容，或新建自动化来触发流水线。</p>
+        <div class="automation-templates">
+          <button v-for="item in automationTemplates" :key="item.name" type="button" @click="openEditor(undefined, item)">
+            <UiIcon :name="item.icon" :size="20" />
+            <strong>{{ item.name }}</strong>
+            <small>{{ scheduleLabel({ ...item, cron: '' }) }}</small>
+          </button>
+        </div>
         <button type="button" class="primary automation-create" @click="openEditor()"><UiIcon name="plus" :size="15" />新建自动化</button>
       </div>
       <template v-else>
@@ -207,7 +218,8 @@ onUnmounted(() => window.clearInterval(pollTimer))
             </template>
             <template v-else>
               <label for="automation-prompt">提示词</label><textarea id="automation-prompt" v-model="form.prompt" required rows="4" placeholder="每次运行要做什么，以及什么情况下需要汇报"></textarea>
-              <label for="automation-workspace">工作区</label><select id="automation-workspace" v-model="form.workspaceId" @change="!form.workspaceId && (form.allowCommands = false)"><option value="">仅聊天</option><option v-if="form.workspaceId && !workspaces.some(item => item.id === form.workspaceId)" :value="form.workspaceId">工作区已不存在，请重新选择</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.name }}</option></select>
+              <label for="automation-workspace">工作区</label><select id="automation-workspace" :required="projectTemplate" v-model="form.workspaceId" @change="!form.workspaceId && (form.allowCommands = false)"><option value="">{{ projectTemplate ? '请选择工作区' : '仅聊天' }}</option><option v-if="form.workspaceId && !workspaces.some(item => item.id === form.workspaceId)" :value="form.workspaceId">工作区已不存在，请重新选择</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.name }}</option></select>
+              <p v-if="projectTemplate && !form.workspaceId" class="field-note">{{ workspaces.length ? '此模板需要选择项目工作区。' : '此模板需要项目文件，请先在设置中添加工作区。' }}</p>
               <div class="automation-grid">
                 <div><label for="automation-model">模型</label><select id="automation-model" v-model="form.modelProfileId"><option v-if="!profiles.some(item => item.id === form.modelProfileId)" :value="form.modelProfileId">模型已不存在，请重新选择</option><option v-for="item in profiles" :key="item.id" :value="item.id">{{ item.displayName }}</option></select></div>
                 <div><label for="automation-effort">思考强度</label><select id="automation-effort" v-model="form.reasoningEffort"><option :value="null">模型默认</option><option v-for="option in reasoningOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></div>

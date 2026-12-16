@@ -69,6 +69,19 @@ const BADGE_COLLAPSED_KEY = 'harness.bots.badgeCollapsed'
 const badgeCollapsed = ref(typeof window !== 'undefined' && window.localStorage.getItem(BADGE_COLLAPSED_KEY) === '1')
 const quickConfigOpen = ref(false)
 const confirmingArchive = ref(false)
+// 方向键、Home 和 End 切换同级详情，保持键盘焦点跟随选中项。
+function navigateTabs(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const buttons = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+  const index = buttons.indexOf(event.target as HTMLButtonElement)
+  if (index < 0) return
+  event.preventDefault()
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+  buttons[next].focus()
+  buttons[next].click()
+}
+
 const tab = ref<'activity' | 'playbooks' | 'apps' | 'files' | 'settings'>('activity')
 const abilitySubTab = ref<'flows' | 'skills'>('flows')
 const fileFilter = ref<'all' | 'media' | 'docs'>('all')
@@ -438,7 +451,7 @@ function submitPlaybook() {
     aria-label="Bot 详情面板"
   >
     <div class="bot-detail-drawer-bar">
-      <strong class="bot-detail-drawer-title">{{ thread.card.bot.name }} · 伙伴名片与详情</strong>
+      <strong class="bot-detail-drawer-title">{{ thread.card.bot.name }}</strong>
       <div class="bot-detail-drawer-actions">
         <button
           type="button"
@@ -472,24 +485,24 @@ function submitPlaybook() {
         @delete-avatar="bot && emit('deleteAvatar', bot.id)"
       />
 
-      <nav class="bot-detail-tabs is-five" role="tablist">
-        <button type="button" role="tab" :aria-selected="tab === 'activity'" @click="tab = 'activity'">
+      <nav class="bot-detail-tabs is-five" role="tablist" aria-label="伙伴详情" @keydown="navigateTabs">
+        <button type="button" role="tab" :tabindex="tab === 'activity' ? 0 : -1" :aria-selected="tab === 'activity'" @click="tab = 'activity'">
           <span>近况</span>
           <span v-if="thread.card.activeTaskCount > 0" class="bot-tab-dot" title="有后台任务运行中"></span>
         </button>
-        <button type="button" role="tab" :aria-selected="tab === 'playbooks'" @click="tab = 'playbooks'">
+        <button type="button" role="tab" :tabindex="tab === 'playbooks' ? 0 : -1" :aria-selected="tab === 'playbooks'" @click="tab = 'playbooks'">
           <span>能力</span>
           <small v-if="totalAbilityCount" class="bot-tab-count">{{ totalAbilityCount }}</small>
         </button>
-        <button type="button" role="tab" :aria-selected="tab === 'apps'" @click="tab = 'apps'">
+        <button type="button" role="tab" :tabindex="tab === 'apps' ? 0 : -1" :aria-selected="tab === 'apps'" @click="tab = 'apps'">
           <span>小程序</span>
           <small v-if="thread.apps.length" class="bot-tab-count">{{ thread.apps.length }}</small>
         </button>
-        <button type="button" role="tab" :aria-selected="tab === 'files'" @click="tab = 'files'">
+        <button type="button" role="tab" :tabindex="tab === 'files' ? 0 : -1" :aria-selected="tab === 'files'" @click="tab = 'files'">
           <span>资料库</span>
           <small v-if="thread.files.length" class="bot-tab-count">{{ thread.files.length }}</small>
         </button>
-        <button type="button" role="tab" :aria-selected="tab === 'settings'" @click="tab = 'settings'">
+        <button type="button" role="tab" :tabindex="tab === 'settings' ? 0 : -1" :aria-selected="tab === 'settings'" @click="tab = 'settings'">
           <span>配置</span>
         </button>
       </nav>

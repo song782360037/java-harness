@@ -25,6 +25,21 @@ export function emptyDraft(workspaceId = '', modelProfileId = 'default'): Automa
     scheduleTime: '09:00', scheduleWeekday: 1, cron: '', allowCommands: false, approvalMode: 'MANUAL', enabled: true, flowId: '' }
 }
 
+export const automationTemplates = [
+  { name: '每日变更摘要', icon: 'branch', scheduleKind: 'WEEKDAYS', scheduleTime: '09:00', scheduleWeekday: 1,
+    prompt: '只读查看当前工作区已暂存和未暂存的改动，按模块归纳变化，列出值得关注的风险和相关文件。' },
+  { name: '每周测试回顾', icon: 'scan', scheduleKind: 'WEEKLY', scheduleTime: '16:00', scheduleWeekday: 5,
+    prompt: '对照当前工作区的核心代码与现有测试，列出缺少测试的关键路径，按风险排序并给出具体用例。不要修改文件。' },
+  { name: '提交前检查', icon: 'check', scheduleKind: 'MANUAL', scheduleTime: '09:00', scheduleWeekday: 1,
+    prompt: '审阅工作区中已暂存和未暂存的改动，检查潜在缺陷和遗漏的边界条件，给出文件位置。不要修改文件或提交。' },
+] as const
+
+/** 模板只预填任务内容和时间，沿用新任务的权限与当前工作区。 */
+export function templateDraft(template: typeof automationTemplates[number], workspaceId: string, profileId: string): AutomationDraft {
+  const { name, prompt, scheduleKind, scheduleTime, scheduleWeekday } = template
+  return { ...emptyDraft(workspaceId, profileId), name, prompt, scheduleKind, scheduleTime, scheduleWeekday }
+}
+
 /** 列表与详情中展示的调度说明。 */
 export function scheduleLabel(value: Pick<Automation, 'scheduleKind' | 'scheduleTime' | 'scheduleWeekday' | 'cron'>) {
   switch (value.scheduleKind) {

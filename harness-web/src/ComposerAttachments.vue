@@ -11,8 +11,9 @@ defineEmits<{ remove: [key: string]; removeMention: [entry: FileEntry] }>()
       <span><strong>{{ mentionParts(entry, multiRoot).name }}</strong><small>{{ mentionParts(entry, multiRoot).location }}</small></span>
       <button type="button" class="icon-button" :disabled="disabled" :aria-label="`移除引用 ${mentionParts(entry, multiRoot).name}`" @click="$emit('removeMention', entry)"><UiIcon name="close" :size="13" /></button>
     </li>
-    <li v-for="item in items" :key="item.key" :class="{ 'has-error': item.error, uploading: !item.id && !item.error }" :title="item.error || `${item.name} · ${formatSize(item.size)}`">
+    <li v-for="item in items" :key="item.key" :class="{ 'has-error': item.error, uploading: !item.id && !item.error }" :title="item.error || `${item.name}（${formatSize(item.size)}）`">
       <img v-if="item.preview && isImage(item.mediaType)" :src="item.preview" alt="" />
+      <span v-else-if="!item.id && !item.error" class="loading-indicator" aria-hidden="true"></span>
       <UiIcon v-else :name="item.error ? 'warning' : 'file'" :size="16" />
       <span><strong>{{ item.name }}</strong><small>{{ item.error || (item.id ? formatSize(item.size) : '正在上传…') }}</small></span>
       <button type="button" class="icon-button" :disabled="disabled" :aria-label="`移除 ${item.name}`" @click="$emit('remove', item.key)"><UiIcon name="close" :size="13" /></button>
@@ -21,10 +22,11 @@ defineEmits<{ remove: [key: string]; removeMention: [entry: FileEntry] }>()
 </template>
 <style scoped>
 .composer-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
-li { display: flex; align-items: center; gap: 8px; max-width: 240px; min-width: 0; padding: 5px 5px 5px 8px; border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); color: var(--muted); box-shadow: var(--card-shadow); }
+li { display: flex; align-items: center; gap: 8px; max-width: 240px; min-width: 0; padding: 5px 5px 5px 8px; border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); color: var(--muted); box-shadow: var(--card-shadow); animation: arrive .2s ease-out; transition: background-color .18s ease, border-color .18s ease; }
 li.mention { color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 24%, var(--border)); }
 li.has-error { border-color: var(--danger); color: var(--danger); }
-li.uploading { opacity: .7; }
+li.uploading { color: var(--accent); border-color: var(--border-strong); }
+li .loading-indicator { flex-shrink: 0; }
 img { width: 32px; height: 32px; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
 span { min-width: 0; }
 strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

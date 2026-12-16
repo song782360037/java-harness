@@ -47,14 +47,14 @@ function randomize() {
 <template>
   <div class="bot-avatar-picker" :class="{ 'is-compact': compact }">
     <div class="bot-avatar-preview-bar">
-      <BotLookAvatar :shape="shape" :color="color" :size="52" :progress="0.72" show-ring interactive bling />
+      <BotLookAvatar :key="shape" :shape="shape" :color="color" :size="52" :progress="0.72" show-ring interactive bling />
       <div class="bot-avatar-preview-copy">
         <strong>{{ currentSpec.name }}</strong>
-        <small>{{ currentArt.tagline }} · 点击头像戳一戳试试</small>
+        <small>{{ currentArt.tagline }}</small>
       </div>
       <button type="button" class="bot-mini-btn" title="随机搭配盲盒形象和光环色" @click="randomize">
         <UiIcon name="wand" :size="13" />
-        <span>手气</span>
+        <span>换一组</span>
       </button>
     </div>
 
@@ -69,9 +69,9 @@ function randomize() {
       <button
         type="button"
         role="tab"
-        :aria-selected="category !== 'featured'"
-        :class="{ active: category !== 'featured' }"
-        @click="category = category === 'featured' ? 'all' : 'all'"
+        :aria-selected="category === 'all'"
+        :class="{ active: category === 'all' }"
+        @click="category = 'all'"
       >全部角色 ({{ BOT_AVATARS.length }})</button>
       <template v-if="!compact || category !== 'featured'">
         <button

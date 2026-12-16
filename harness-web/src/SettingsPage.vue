@@ -39,7 +39,31 @@ const sections = [{ id: 'general', label: '常规', icon: 'settings' },
   { id: 'plugins', label: '扩展', icon: 'puzzle' },
   { id: 'usage', label: '使用统计', icon: 'chart' },
   { id: 'updates', label: '关于与更新', icon: 'refresh' }] as const
-const visibleSections = computed(() => sections.filter(item => item.id !== 'updates' || desktopAvailable))
+const sectionSearch = ref('')
+const visibleSections = computed(() => {
+  const query = sectionSearch.value.trim().toLowerCase()
+  return sections.filter(item => (item.id !== 'updates' || desktopAvailable)
+    && (item.label.toLowerCase().includes(query) || item.id.includes(query)))
+})
+// 输入后可直接打开首个匹配项，方向键可将焦点交给分类列表。
+function onSectionKey(event: KeyboardEvent) {
+  if (event.isComposing || !sectionSearch.value.trim() || !['ArrowDown', 'Enter'].includes(event.key)) return
+  const button = (event.currentTarget as HTMLElement).closest('nav')?.querySelector<HTMLButtonElement>('button:not(.back-button):enabled')
+  if (!button) return
+  event.preventDefault()
+  button.focus()
+  if (event.key === 'Enter') button.click()
+}
+
+// 恢复完整分类后，让当前项在横向和纵向导航中都保持可见。
+async function selectSection(id: typeof sections[number]['id'], event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
+  section.value = id
+  sectionSearch.value = ''
+  await nextTick()
+  button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 const sectionInfo = computed(() => sections.find(item => item.id === section.value)!)
 const workspaceBusy = ref(false)
 const pluginBusy = ref(false)
@@ -209,11 +233,16 @@ onMounted(() => { pageTitle.value?.focus(); void load() })
       <nav class="settings-nav" aria-label="设置分类">
         <div class="settings-brand"><img class="brand-icon" src="/harness-icon.svg" width="34" height="34" alt="" /><span class="brand-copy"><strong>Harness</strong></span></div>
         <button class="back-button" aria-label="返回工作区" title="返回工作区" :disabled="busy || workspaceBusy || pluginBusy" @click="emit('close')"><UiIcon name="back" :size="16" /><span>返回工作区</span></button>
-        <button v-for="item in visibleSections" :key="item.id" :class="{ selected: section === item.id }" :aria-current="section === item.id ? 'page' : undefined" :disabled="busy || workspaceBusy || pluginBusy" @click="section = item.id"><UiIcon :name="item.icon" :size="17" />{{ item.label }}</button>
+        <label class="settings-search">
+          <UiIcon name="search" :size="16" />
+          <input v-model="sectionSearch" type="search" placeholder="查找设置分类" aria-label="查找设置分类" @keydown="onSectionKey" @keydown.esc.stop="!$event.isComposing && (sectionSearch = '')" />
+        </label>
+        <span v-if="!visibleSections.length" class="settings-no-results" role="status">没有匹配的分类</span>
+        <button v-for="item in visibleSections" :key="item.id" :class="{ selected: section === item.id }" :aria-current="section === item.id ? 'page' : undefined" :disabled="busy || workspaceBusy || pluginBusy" @click="selectSection(item.id, $event)"><UiIcon :name="item.icon" :size="17" />{{ item.label }}</button>
       </nav>
       <div ref="contentRef" class="settings-content" :class="{ 'extensions-content': section === 'plugins', 'model-settings-content': section === 'models', 'workspace-settings-content': section === 'workspace' }">
         <div class="settings-content-inner">
-          <div class="settings-title-row"><h1 id="settings-title" ref="pageTitle" class="reference-title" tabindex="-1">{{ sectionInfo.label }}</h1><button v-if="section === 'models'" class="reload-models" :disabled="busy" aria-label="重新加载配置" @click="load"><UiIcon name="refresh" :size="15" /><span>重新加载</span></button></div>
+          <div :key="section" class="settings-title-row"><UiIcon :name="sectionInfo.icon" :size="22" /><h1 id="settings-title" ref="pageTitle" class="reference-title" tabindex="-1">{{ sectionInfo.label }}</h1><button v-if="section === 'models'" class="reload-models" :disabled="busy" aria-label="重新加载配置" @click="load"><UiIcon name="refresh" :size="15" /><span>重新加载</span></button></div>
           <p v-if="error && section === 'models' && !editingModel" role="alert" class="dialog-error">{{ error }}</p>
           <p v-if="notice && section === 'models'" role="status" class="saved-note">{{ notice }}</p>
           <GeneralSettings v-show="section === 'general'" />

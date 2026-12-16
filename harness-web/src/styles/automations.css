@@ -1,19 +1,24 @@
-.sidebar-links { margin: -2px 0 10px; display: flex; flex-direction: column; gap: 2px; }
-.sidebar-link { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; border: 0.5px solid transparent; background: transparent; color: var(--sidebar-muted); text-align: left; padding: 7px 12px; border-radius: var(--radius-md); font-size: var(--font-body); }
+.sidebar-links { margin: 0 0 16px; padding-bottom: 16px; border-bottom: 0.5px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.sidebar-link { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 36px; border: 0.5px solid transparent; background: transparent; color: var(--sidebar-muted); text-align: left; padding: 7px 12px; border-radius: var(--radius-md); font-size: var(--font-body); }
 .sidebar-link > .ui-icon { color: var(--sidebar-muted); transition: color .15s ease; }
 .sidebar-link:hover:not(:disabled) { background: var(--sidebar-hover); border-color: transparent; color: var(--sidebar-text); }
-.sidebar-link:hover:not(:disabled) > .ui-icon { color: var(--sidebar-text); }
+.sidebar-link:hover:not(:disabled) > .ui-icon { color: var(--accent); }
 .sidebar-link[aria-current], .sidebar-link[aria-current]:hover:not(:disabled) { background: var(--sidebar-active-bg); border-color: var(--sidebar-active-border); color: var(--sidebar-text); font-weight: 560; box-shadow: var(--sidebar-active-shadow); }
 .sidebar-link[aria-current] > .ui-icon, .sidebar-link[aria-current]:hover:not(:disabled) > .ui-icon { color: var(--accent); }
 .sidebar-link-badge { margin-left: auto; flex-shrink: 0; min-width: 18px; padding: 0 6px; border-radius: 999px; font-size: var(--font-caption); font-weight: 600; line-height: 18px; text-align: center; color: var(--warning); background: var(--warning-bg); }
 
 .automations-page .automation-create { display: inline-flex; align-items: center; gap: 6px; }
 .automations-body { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 20px 24px; padding: 24px; align-content: start; }
-.automations-empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 12vh auto 0; max-width: 420px; text-align: center; color: var(--muted); }
-.automations-empty > .ui-icon { box-sizing: content-box; padding: 12px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.automations-empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 10px; margin: clamp(16px, 10vh, 112px) auto 0; width: min(100%, 648px); text-align: center; color: var(--muted); }
+.automations-empty > .ui-icon { box-sizing: content-box; padding: 16px; border-radius: var(--radius-xl); background: var(--accent-soft); color: var(--accent); }
 .automations-empty h2 { margin: 4px 0 0; font-size: var(--font-heading); font-weight: 600; color: var(--text); text-wrap: balance; }
 .automations-empty p { margin: 0 0 8px; line-height: 1.7; text-wrap: balance; }
 .automations-empty .primary { display: inline-flex; align-items: center; gap: 6px; }
+.automation-templates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr)); gap: 12px; width: 100%; margin: 4px 0 16px; }
+.automation-templates button { display: grid; gap: 6px; text-align: left; padding: 20px; border-radius: var(--radius-lg); color: var(--text); box-shadow: var(--card-shadow); }
+.automation-templates .ui-icon { color: var(--accent); margin-bottom: 12px; }
+.automation-templates small { color: var(--muted); }
+.automation-templates button:is(:hover, :focus-visible) { transform: translateY(-2px); border-color: var(--accent); background: var(--surface); box-shadow: var(--card-shadow-hover); }
 .automation-list { display: flex; flex-direction: column; gap: 7px; align-self: start; }
 .automation-item { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; padding: 11px 13px; background: var(--surface); border-radius: var(--radius-md); box-shadow: var(--card-shadow); }
 .automation-item[aria-current] { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 32%, var(--border-strong)); }
@@ -70,6 +75,10 @@
 .automation-schedule-summary p { margin: 4px 0 0; color: var(--muted); line-height: 1.6; }
 
 @media (max-width: 780px) {
+  .automation-templates { grid-template-columns: 1fr; gap: 8px; }
+  .automation-templates button { display: flex; align-items: center; gap: 12px; padding: 16px; flex-wrap: wrap; }
+  .automation-templates .ui-icon { margin: 0; }
+  .automation-templates small { margin-left: auto; }
   .automations-body { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   .automation-detail { padding: 16px; }
   .sidebar-link { min-height: 44px; }

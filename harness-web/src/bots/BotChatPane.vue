@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import UiIcon from '../UiIcon.vue'
 import TaskCenterButton from '../TaskCenterButton.vue'
 import BotLookAvatar from './BotLookAvatar.vue'
+import BotHorizon from './BotHorizon.vue'
 import BotMarkdownContent from './BotMarkdownContent.vue'
 import BotSkillOfferCard from './BotSkillOfferCard.vue'
 import DynamicIsland from './DynamicIsland.vue'
@@ -86,6 +87,13 @@ const inputRef = ref<HTMLTextAreaElement>()
 const fileInputRef = ref<HTMLInputElement>()
 const timelineRef = ref<HTMLElement>()
 const searchInputRef = ref<HTMLInputElement>()
+const searchTrigger = ref<HTMLButtonElement>()
+const searchFailed = ref(false)
+const historicalHit = computed(() => {
+  const hit = searchResults.value[searchIndex.value]
+  return hit && !props.thread?.entries.some(entry => entry.seq === hit.seq) ? hit : null
+})
+let searchRevision = 0
 const quoting = ref<BotEntry | null>(null)
 const mentionIndex = ref(0)
 const selecting = ref(false)
@@ -93,7 +101,8 @@ const selectedSeqs = ref<number[]>([])
 const copyFlash = ref('')
 const copiedEntryId = ref('')
 const pendingAttachments = ref<UploadedAttachment[]>([])
-const uploading = ref(false)
+const uploadingBots = ref(new Set<string>())
+const uploading = computed(() => uploadingBots.value.has(props.thread?.card.bot.id ?? ''))
 const uploadError = ref('')
 const draggingFiles = ref(false)
 const lightbox = ref<{ url: string; name: string } | null>(null)
@@ -230,6 +239,9 @@ function toggleChatSearch() {
 }
 
 function closeChatSearch() {
+  searchRevision++
+  if (searchOpen.value && searchTrigger.value?.closest('.bot-chat-pane')?.querySelector('.bot-chat-search-bar:focus-within')) searchTrigger.value.focus()
+  searchFailed.value = false
   searchOpen.value = false
   searchQuery.value = ''
   searchResults.value = []
@@ -240,11 +252,14 @@ function closeChatSearch() {
 
 watch(searchQuery, q => {
   clearTimeout(searchTimer)
+  const revision = ++searchRevision
+  searchFailed.value = false
+  searchResults.value = []
+  searchIndex.value = 0
+  highlightedEntrySeq.value = null
   const trimmed = q.trim()
   const botId = currentCard.value?.bot.id
   if (!trimmed || !botId) {
-    searchResults.value = []
-    searchIndex.value = 0
     searching.value = false
     return
   }
@@ -252,17 +267,25 @@ watch(searchQuery, q => {
   searchTimer = window.setTimeout(async () => {
     try {
       const hits = await botApi.searchEntries(botId, trimmed, 30)
-      if (searchQuery.value.trim() !== trimmed || currentCard.value?.bot.id !== botId) return
+      if (searchRevision !== revision || currentCard.value?.bot.id !== botId) return
       searchResults.value = hits
       searchIndex.value = 0
       if (hits.length) scrollToEntrySeq(hits[0].seq)
     } catch {
-      searchResults.value = []
+      if (searchRevision === revision) searchFailed.value = true
     } finally {
-      searching.value = false
+      if (searchRevision === revision) searching.value = false
     }
   }, 220)
 })
+
+// 保留中文选词，Shift + Enter 反向定位。
+function onSearchKey(event: KeyboardEvent) {
+  if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+  event.preventDefault()
+  if (event.key === 'Escape') closeChatSearch()
+  else stepSearch(event.shiftKey ? -1 : 1)
+}
 
 function stepSearch(delta: number) {
   if (!searchResults.value.length) return
@@ -280,7 +303,7 @@ function scrollToEntrySeq(seq: number) {
   }, 2600)
   void nextTick(() => {
     const el = timelineRef.value?.querySelector<HTMLElement>(`[data-entry-seq="${seq}"]`)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' })
   })
 }
 
@@ -299,7 +322,7 @@ async function scrollToBottom(force = false) {
   if (!force && !autoScroll.value) return
   await nextTick()
   const el = timelineRef.value
-  if (el) el.scrollTop = el.scrollHeight
+  if (el) el.scrollTop = props.thread?.entries.length || props.thread?.streaming ? el.scrollHeight : 0
 }
 
 watch(() => props.thread?.entries.length, () => {
@@ -379,22 +402,33 @@ function fillSuggestion(text: string) {
 
 async function handleFiles(fileList: FileList | File[]) {
   const files = Array.from(fileList)
-  if (!files.length) return
+  const botId = props.thread?.card.bot.id
+  if (!files.length || !botId || uploading.value) return
   uploadError.value = ''
-  uploading.value = true
+  uploadingBots.value.add(botId)
   try {
     for (const file of files) {
-      if (pendingAttachments.value.length >= 8) {
-        uploadError.value = '每条消息最多附带 8 个附件'
+      const count = props.thread?.card.bot.id === botId ? pendingAttachments.value.length : draftByBot.value[botId]?.attachments.length
+      if (count === undefined) break
+      if (count >= 8) {
+        if (props.thread?.card.bot.id === botId) uploadError.value = '每条消息最多附带 8 个附件'
         break
       }
       const uploaded = await botApi.uploadAttachment(file)
+      // 上传结束时可能已切换成员，附件只能写入原会话草稿。
+      if (props.thread?.card.bot.id !== botId) {
+        const saved = draftByBot.value[botId]
+        if (!saved) break
+        saved.attachments.push(uploaded)
+        emitDraftBots()
+        continue
+      }
       pendingAttachments.value = [...pendingAttachments.value, uploaded]
     }
   } catch (cause) {
-    uploadError.value = cause instanceof Error ? cause.message : '上传附件失败'
+    if (props.thread?.card.bot.id === botId) uploadError.value = cause instanceof Error ? cause.message : '上传附件失败'
   } finally {
-    uploading.value = false
+    uploadingBots.value.delete(botId)
   }
 }
 
@@ -452,6 +486,7 @@ function pickMention(card: BotCard) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return
   if (mentionCandidates.value.length) {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -537,25 +572,25 @@ const starterCards = computed<StarterCard[]>(() => {
       {
         icon: 'users',
         title: '认识团队分工',
-        desc: '看看当前有哪些 Bot 成员，各自负责什么事务',
+        desc: '了解成员职责和协作方式',
         prompt: '帮我看看团队里现在有哪些成员，介绍一下大家各管什么，以及我们怎么配合效率最高',
       },
       {
         icon: 'wand',
-        title: '做一个互动小程序',
-        desc: '在后台生成可交互的「每日待办看板」小程序',
+        title: '制作小程序',
+        desc: '生成可交互的每日待办看板',
         prompt: '请派后台任务帮我做一个简洁好用的「每日待办看板」小程序，支持新增、勾选完成和筛选今日任务',
       },
       {
         icon: 'plus',
-        title: '对话招募新成员',
-        desc: '按需新增一位专职「周报助手」并立好职责',
+        title: '招募新成员',
+        desc: '让周报助手整理工作进展',
         prompt: '帮我新招一个叫「周报助手」的 Bot，专门每周五整理我的工作进展并沉淀到资料库',
       },
       {
         icon: 'file',
-        title: '记住我的工作偏好',
-        desc: '让所有 Bot 长期记住你的输出风格与规范',
+        title: '记住工作偏好',
+        desc: '团队共享你的汇报格式',
         prompt: '记住一个全局偏好：以后给我的汇报尽量先给结论，再用清晰的 Markdown 表格列出关键细节',
       },
     ]
@@ -564,25 +599,25 @@ const starterCards = computed<StarterCard[]>(() => {
     {
       icon: 'chat',
       title: '聊聊如何配合',
-      desc: '让它介绍自己的专长和最适合接手的日常工作',
+      desc: '了解专长和适合接手的工作',
       prompt: '介绍一下你最擅长帮我处理哪些事情？我们可以先从什么小任务开始配合？',
     },
     {
       icon: 'wand',
-      title: '定制一个顺手小工具',
-      desc: '结合岗位需求生成一个轻量互动小程序',
+      title: '定制小工具',
+      desc: '为当前岗位生成互动小程序',
       prompt: '结合你的岗位职责，帮我在后台做一个最实用的小工具小程序吧',
     },
     {
       icon: 'clock',
-      title: '安排一条定时例行',
-      desc: '讨论哪些重复事务适合每天或每周自动跑',
+      title: '安排例行任务',
+      desc: '找出适合定期执行的工作',
       prompt: '有哪些工作适合设成你的定时例行任务？帮我推荐 2 个方案',
     },
     {
       icon: 'file',
-      title: '写入第一份资料库笔记',
-      desc: '在专属资料库中建立工作规范或模板',
+      title: '整理资料库',
+      desc: '建立常用模板和工作规范',
       prompt: '请在后台帮我在你的资料库里建立一份 README.md，整理你的常用工作模板与输出规范',
     },
   ]
@@ -598,6 +633,13 @@ function triggerStarter(card: StarterCard) {
 }
 
 function onPaneKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.defaultPrevented || !searchTrigger.value?.getClientRects().length) return
+  if (document.querySelector('dialog[open], .bots-page .bot-modal-scrim, .bot-onboard-scrim')) return
+  if (event.key === 'Escape' && searchOpen.value && searchTrigger.value.closest('.bot-chat-pane:focus-within')) {
+    event.preventDefault()
+    closeChatSearch()
+    return
+  }
   if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
     event.preventDefault()
     if (!searchOpen.value) toggleChatSearch()
@@ -695,8 +737,10 @@ onUnmounted(() => {
       />
       <div class="bot-chat-header-right">
         <button
+          ref="searchTrigger"
           type="button"
           class="icon-button"
+          :aria-expanded="searchOpen"
           :class="{ active: searchOpen }"
           title="搜索本会话历史消息"
           aria-label="搜索聊天记录"
@@ -709,7 +753,7 @@ onUnmounted(() => {
           class="bot-panel-toggle"
           :class="{ active: detailOpen }"
           :aria-pressed="detailOpen"
-          title="展开或收起右侧工牌与详情面板"
+          aria-label="伙伴详情" title="伙伴详情"
           @click="emit('toggleDetail')"
         >
           <UiIcon name="panel" :size="15" />
@@ -725,12 +769,12 @@ onUnmounted(() => {
         ref="searchInputRef"
         v-model="searchQuery"
         type="search"
-        placeholder="搜索本会话聊天记录…"
-        @keydown.enter.prevent="stepSearch(1)"
-        @keydown.esc.prevent="closeChatSearch"
+        placeholder="搜索聊天记录" aria-label="搜索聊天记录"
+        @keydown="onSearchKey"
       />
-      <span v-if="searchQuery.trim()" class="bot-chat-search-count">
+      <span v-if="searchQuery.trim()" class="bot-chat-search-count" role="status">
         <template v-if="searching">搜索中…</template>
+        <template v-else-if="searchFailed">搜索失败</template>
         <template v-else-if="!searchResults.length">无匹配</template>
         <template v-else>{{ searchIndex + 1 }} / {{ searchResults.length }}</template>
       </span>
@@ -757,6 +801,11 @@ onUnmounted(() => {
       </button>
     </div>
 
+    <div v-if="searchOpen && historicalHit" class="bot-search-preview">
+      <strong>较早的消息</strong>
+      <p>{{ historicalHit.content || '这条消息没有文字内容' }}</p>
+    </div>
+
     <div ref="timelineRef" class="bot-timeline" @scroll="onTimelineScroll">
       <div class="bot-timeline-inner">
       <div v-if="!thread" class="bot-empty-thread">
@@ -771,8 +820,9 @@ onUnmounted(() => {
         </template>
       </div>
       <template v-else>
-        <div v-if="!thread.entries.length && !thread.streaming" class="bot-welcome">
+        <div v-if="!thread.entries.length && !thread.streaming" :key="thread.card.bot.id" class="bot-welcome">
           <div class="bot-welcome-stage">
+            <BotHorizon />
             <Transition name="ui-pop">
               <div v-if="welcomePokeLine" class="bot-welcome-toast" role="status">{{ welcomePokeLine }}</div>
             </Transition>
@@ -781,7 +831,7 @@ onUnmounted(() => {
               :color="thread.card.bot.color"
               :avatar-url="thread.card.avatarUrl"
               :outfit-json="thread.card.bot.outfitJson"
-              :size="90"
+              :size="100"
               :status="thread.card.status"
               :tier="thread.card.experience.tier"
               :progress="thread.card.experience.progress"
@@ -791,9 +841,9 @@ onUnmounted(() => {
               @poke="onWelcomePoke"
             />
           </div>
-          <h3>你好，我是 {{ thread.card.bot.name }}</h3>
+          <h3>你好，我是<span>{{ thread.card.bot.name }}</span></h3>
           <p class="bot-welcome-sub">{{ thread.card.bot.roleSummary || '随时把事情交给我，需要动手的活我会交给后台任务去做。' }}</p>
-          <div class="bot-starter-grid">
+          <div v-if="!draft && !pendingAttachments.length && !uploading && !sending" class="bot-starter-grid">
             <button
               v-for="card in starterCards"
               :key="card.title"
@@ -1047,7 +1097,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="bot-composer-wrap">
+    <div v-if="thread" class="bot-composer-wrap">
       <div class="bot-composer-inner">
       <button
         v-if="!autoScroll && thread && thread.entries.length > 0"
@@ -1109,6 +1159,7 @@ onUnmounted(() => {
         <button type="button" @click="uploadError = ''">关闭</button>
       </p>
 
+      <div v-if="uploading" class="bot-upload-status" role="status"><span class="loading-indicator"></span>正在上传附件…</div>
       <div v-if="pendingAttachments.length" class="bot-pending-attachments">
         <div v-for="att in pendingAttachments" :key="att.id" class="bot-pending-att">
           <img
@@ -1156,7 +1207,7 @@ onUnmounted(() => {
       </div>
 
       <p v-if="!hasConfiguredModel && !selecting" class="bot-model-hint">
-        <span>连接一个模型后，即可与 Bot 对话并派发后台任务</span>
+        <span>连接模型后即可开始对话</span>
         <button type="button" @click="emit('openModels')">配置模型 <UiIcon name="chevron" :size="12" /></button>
       </p>
 
@@ -1173,9 +1224,10 @@ onUnmounted(() => {
         <input ref="fileInputRef" type="file" multiple hidden @change="onFilePicked" />
         <textarea
           ref="inputRef"
+          aria-label="给 Bot 发消息"
           v-model="draft"
           rows="1"
-          :placeholder="isReplying ? '正在回复中，输入内容即可排队发送…' : '给 Bot 发消息，输入 @ 提及伙伴，支持粘贴或拖入图片和文件…'"
+          :placeholder="isReplying ? '正在回复中，输入内容即可排队发送…' : '输入消息，@ 提及伙伴…'"
           @input="syncComposerHeight"
           @keydown="onKeydown"
           @paste="onPaste"
@@ -1189,7 +1241,7 @@ onUnmounted(() => {
             aria-label="添加附件"
             @click="fileInputRef?.click()"
           >
-            <UiIcon name="plus" :size="15" />
+            <UiIcon name="paperclip" :size="17" />
           </button>
           <button
             type="button"
