@@ -102,8 +102,8 @@ class SessionCheckpointApiIntegrationTest {
         submitAndWait(sessionId, "第二轮问题");
 
         // 从第一轮分叉出新会话
-        JsonNode forked = postJson(
-                "/api/sessions/" + sessionId + "/fork", Map.of("throughRunId", run1, "title", "方案 B 分支"));
+        JsonNode forked =
+                postJson("/api/sessions/" + sessionId + "/fork", Map.of("throughRunId", run1, "title", "方案 B 分支"));
         assertThat(forked.get("copiedRuns").asInt()).isEqualTo(1);
         String forkedId = forked.get("session").get("id").asText();
         assertThat(forked.get("session").get("title").asText()).isEqualTo("方案 B 分支");
@@ -121,6 +121,40 @@ class SessionCheckpointApiIntegrationTest {
         // 原会话未受影响
         JsonNode originSnap = getJson("/api/sessions/" + sessionId);
         assertThat(originSnap.get("runs").size()).isEqualTo(2);
+    }
+
+    @Test
+    void rewindChecksEveryFileBeforeRevertingAny(@TempDir Path workspace) throws Exception {
+        Session session = store.createSession("回退预检", workspace.toRealPath().toString());
+        Run run = store.submit(
+                        session.id(),
+                        UUID.randomUUID().toString(),
+                        "生成两个文件",
+                        "NORMAL",
+                        new SimulatedModelProvider(1).info())
+                .run();
+        store.transition(run.id(), RunStatus.RUNNING, "");
+        for (String path : List.of("first.txt", "second.txt")) {
+            fileChanges.propose(run.id(), path, session.workspace(), path, "create", "", "generated");
+        }
+        store.completeRun(run.id(), List.of(new ModelMessage("user", "生成两个文件"), new ModelMessage("assistant", "ok")));
+        var changes = fileChanges.list(run.id());
+        for (FileChange change : changes) fileChanges.apply(change.id());
+        Files.writeString(workspace.resolve(changes.getFirst().path()), "IDE edit");
+        HttpRequest req = HttpRequest.newBuilder(
+                        URI.create("http://127.0.0.1:" + port + "/api/sessions/" + session.id() + "/rewind"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
+                        Map.of("targetRunId", run.id(), "inclusive", true, "revertFiles", true))))
+                .build();
+        HttpResponse<String> result = http.send(req, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(409);
+        assertThat(Files.readString(workspace.resolve(changes.getFirst().path())))
+                .isEqualTo("IDE edit");
+        assertThat(Files.readString(workspace.resolve(changes.getLast().path())))
+                .isEqualTo("generated");
+        assertThat(fileChanges.list(run.id())).extracting(FileChange::status).containsExactly("APPLIED", "APPLIED");
+        assertThat(store.snapshot(session.id()).runs()).hasSize(1);
     }
 
     @Test
@@ -156,8 +190,7 @@ class SessionCheckpointApiIntegrationTest {
                 .run();
         store.transition(r2.id(), RunStatus.RUNNING, "");
         FileChange c2 = fileChanges.propose(r2.id(), "c2", session.workspace(), "app.txt", "replace", "v0", "v1");
-        store.completeRun(
-                r2.id(), List.of(new ModelMessage("user", "把内容改成 v1"), new ModelMessage("assistant", "ok2")));
+        store.completeRun(r2.id(), List.of(new ModelMessage("user", "把内容改成 v1"), new ModelMessage("assistant", "ok2")));
         fileChanges.apply(c2.id());
         assertThat(Files.readString(file, StandardCharsets.UTF_8)).isEqualTo("v1\n");
 
@@ -173,8 +206,7 @@ class SessionCheckpointApiIntegrationTest {
                 .run();
         store.transition(r3.id(), RunStatus.RUNNING, "");
         FileChange c3 = fileChanges.propose(r3.id(), "c3", session.workspace(), "app.txt", "replace", "v1", "v2");
-        store.completeRun(
-                r3.id(), List.of(new ModelMessage("user", "再改成 v2"), new ModelMessage("assistant", "ok3")));
+        store.completeRun(r3.id(), List.of(new ModelMessage("user", "再改成 v2"), new ModelMessage("assistant", "ok3")));
         fileChanges.apply(c3.id());
         assertThat(Files.readString(file, StandardCharsets.UTF_8)).isEqualTo("v2\n");
 
@@ -192,10 +224,7 @@ class SessionCheckpointApiIntegrationTest {
     private String submitAndWait(String sessionId, String prompt) throws Exception {
         JsonNode run = postJson(
                 "/api/sessions/" + sessionId + "/runs",
-                Map.of(
-                        "requestId", UUID.randomUUID().toString(),
-                        "prompt", prompt,
-                        "scenario", "NORMAL"));
+                Map.of("requestId", UUID.randomUUID().toString(), "prompt", prompt, "scenario", "NORMAL"));
         String runId = run.get("id").asText();
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             JsonNode snap = getJson("/api/sessions/" + sessionId);

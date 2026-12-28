@@ -19,7 +19,48 @@ public record Run(
         ContextSummary context,
         String workspace,
         String modelProfileId,
-        String reasoningEffort) {
+        String reasoningEffort,
+        String recoveryOf,
+        String verificationOf,
+        boolean interactive) {
+    /** Preserve the constructor used by existing adapters. */
+    public Run(
+            String id,
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            RunStatus status,
+            String output,
+            String detail,
+            Instant createdAt,
+            String provider,
+            String model,
+            ContextSummary context,
+            String workspace,
+            String modelProfileId,
+            String reasoningEffort) {
+        this(
+                id,
+                sessionId,
+                requestId,
+                prompt,
+                scenario,
+                status,
+                output,
+                detail,
+                createdAt,
+                provider,
+                model,
+                context,
+                workspace,
+                modelProfileId,
+                reasoningEffort,
+                null,
+                null,
+                false);
+    }
+
     public Run(
             String id,
             String sessionId,

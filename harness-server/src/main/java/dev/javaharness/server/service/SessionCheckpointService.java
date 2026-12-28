@@ -24,8 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public final class SessionCheckpointService {
     public record ForkResult(Session session, int copiedRuns) {}
 
-    public record RewindResult(
-            SessionSnapshot snapshot, int removedRuns, int revertedFiles, String restoredPrompt) {}
+    public record RewindResult(SessionSnapshot snapshot, int removedRuns, int revertedFiles, String restoredPrompt) {}
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -100,7 +99,7 @@ public final class SessionCheckpointService {
                                 id,session_id,request_id,prompt,scenario,status,output,detail,created_at,
                                 provider,model,context_summary,workspace,model_profile_id,reasoning_effort,
                                 requested_selection,plugin_snapshot,approval_mode,memory_workspace_id,state_updated_at)
-                            SELECT ?,?,?,prompt,scenario,status,output,detail,created_at,
+                            SELECT ?,?,?,?,scenario,status,output,detail,created_at,
                                    provider,model,context_summary,?,model_profile_id,reasoning_effort,
                                    requested_selection,plugin_snapshot,approval_mode,memory_workspace_id,state_updated_at
                             FROM harness_run WHERE id=?
@@ -108,35 +107,21 @@ public final class SessionCheckpointService {
                             newRunId,
                             newSessionId,
                             newRequestId,
+                            sessions.effectivePrompt(run),
                             forkWorkspace,
                             run.id());
-                    jdbc.update(
-                            """
+                    jdbc.update("""
                             INSERT INTO harness_conversation(run_id,messages_json)
                             SELECT ?,messages_json FROM harness_conversation WHERE run_id=?
-                            """,
-                            newRunId,
-                            run.id());
-                    jdbc.update(
-                            """
+                            """, newRunId, run.id());
+                    jdbc.update("""
                             INSERT INTO harness_event(session_id,seq,run_id,event_type,status,event_text,created_at)
                             VALUES (?,?,?,'STATE','QUEUED','',?)
-                            """,
-                            newSessionId,
-                            ++seq,
-                            newRunId,
-                            runCreated);
-                    jdbc.update(
-                            """
+                            """, newSessionId, ++seq, newRunId, runCreated);
+                    jdbc.update("""
                             INSERT INTO harness_event(session_id,seq,run_id,event_type,status,event_text,created_at)
                             VALUES (?,?,?,'STATE',?,?,?)
-                            """,
-                            newSessionId,
-                            ++seq,
-                            newRunId,
-                            run.status().name(),
-                            run.detail(),
-                            runCreated);
+                            """, newSessionId, ++seq, newRunId, run.status().name(), run.detail(), runCreated);
                 }
                 jdbc.update("UPDATE harness_session SET last_seq=? WHERE id=?", seq, newSessionId);
                 Session created = sessions.snapshot(newSessionId).session();
@@ -149,7 +134,7 @@ public final class SessionCheckpointService {
      * 将会话回退到指定检查点：
      * - inclusive=true：移除 targetRunId 及之后全部轮次，并返回该轮提问便于编辑重发；
      * - inclusive=false：保留 targetRunId，仅移除其后的轮次；
-     * - revertFiles=true：按逆序撤销被移除轮次中已写入工作区的文件修改（发生冲突时原子中止，不删除记录）。
+     * - revertFiles=true：先预检全组，再按逆序撤销文件；磁盘写入期间发生异常时保留对话记录。
      */
     public RewindResult rewind(String sessionId, String targetRunId, boolean inclusive, boolean revertFiles) {
         synchronized (sessions) {
@@ -165,12 +150,13 @@ public final class SessionCheckpointService {
                 return new RewindResult(snapshot, 0, 0, "");
             }
             List<Run> removingTop = topRuns.subList(startRemove, topRuns.size());
-            String restoredPrompt = inclusive ? topRuns.get(idx).prompt() : "";
+            String restoredPrompt = inclusive ? sessions.effectivePrompt(topRuns.get(idx)) : "";
 
             List<String> removingRunIds = new ArrayList<>();
             for (Run r : removingTop) removingRunIds.add(r.id());
             for (var sub : snapshot.subagents()) {
-                if (removingRunIds.contains(sub.parentRunId())) removingRunIds.add(sub.run().id());
+                if (removingRunIds.contains(sub.parentRunId()))
+                    removingRunIds.add(sub.run().id());
             }
 
             // 第一阶段：按时间逆序撤销已应用的文件改动；若某文件已被外部改写则提前抛 409，不破坏对话记录。
@@ -178,7 +164,8 @@ public final class SessionCheckpointService {
             if (revertFiles) {
                 List<FileChange> appliedToRevert = new ArrayList<>();
                 for (int i = removingTop.size() - 1; i >= 0; i--) {
-                    List<FileChange> changes = fileChanges.list(removingTop.get(i).id());
+                    List<FileChange> changes =
+                            fileChanges.list(removingTop.get(i).id());
                     for (int j = changes.size() - 1; j >= 0; j--) {
                         FileChange fc = changes.get(j);
                         if ("APPLIED".equals(fc.status())) {
@@ -186,8 +173,11 @@ public final class SessionCheckpointService {
                         }
                     }
                 }
+                fileChanges.preflightRevert(appliedToRevert, snapshot.session().workspace());
                 for (FileChange fc : appliedToRevert) {
-                    fileChanges.revert(fc.id());
+                    if (!"REVERTED".equals(fileChanges.revert(fc.id()).status())) {
+                        throw new HarnessException("CONFLICT", "无法确认 " + fc.path() + " 的撤销结果，已保留对话记录");
+                    }
                     revertedCount++;
                 }
             }
@@ -207,7 +197,8 @@ public final class SessionCheckpointService {
                 // 先删子智能体再删父运行
                 for (var sub : snapshot.subagents()) {
                     if (removingRunIds.contains(sub.parentRunId())) {
-                        jdbc.update("DELETE FROM harness_run WHERE id=?", sub.run().id());
+                        jdbc.update(
+                                "DELETE FROM harness_run WHERE id=?", sub.run().id());
                     }
                 }
                 for (Run r : removingTop) {
@@ -215,17 +206,13 @@ public final class SessionCheckpointService {
                 }
                 jdbc.update("DELETE FROM harness_context_summary WHERE session_id=?", sessionId);
                 jdbc.update("UPDATE harness_session SET last_seq=last_seq+1 WHERE id=?", sessionId);
-                long seq = jdbc.queryForObject(
-                        "SELECT last_seq FROM harness_session WHERE id=?", Long.class, sessionId);
+                long seq =
+                        jdbc.queryForObject("SELECT last_seq FROM harness_session WHERE id=?", Long.class, sessionId);
                 jdbc.update(
                         """
                         INSERT INTO harness_event(session_id,seq,run_id,event_type,status,event_text,created_at)
                         VALUES (?,?,NULL,'REWIND',NULL,?,?)
-                        """,
-                        sessionId,
-                        seq,
-                        "已回退 " + removingTop.size() + " 轮对话",
-                        OffsetDateTime.now(ZoneOffset.UTC));
+                        """, sessionId, seq, "已回退 " + removingTop.size() + " 轮对话", OffsetDateTime.now(ZoneOffset.UTC));
             });
 
             return new RewindResult(sessions.snapshot(sessionId), removingTop.size(), revertedCount, restoredPrompt);

@@ -445,16 +445,24 @@ public final class CommandService {
                 || text.matches("(?:pytest|python3? -m pytest|(?:npm|yarn|pnpm|cargo|go|dotnet) test)(?:\\s+.*)?");
     }
 
-    private static WorkspaceTools.Result result(CommandExecution value) {
+    /** A stopped command provides no test verdict and must never trigger the repair loop. */
+    static WorkspaceTools.Result result(CommandExecution value) {
         boolean passed =
                 value.status().equals("COMPLETED") && Integer.valueOf(0).equals(value.exitCode());
+        boolean test = runsTests(value.command());
+        WorkspaceTools.Evidence evidence;
+        if (!passed && !"FAILED".equals(value.status())) evidence = WorkspaceTools.Evidence.COMMAND_BLOCKED;
+        else if (test) evidence = passed ? WorkspaceTools.Evidence.TEST_OK : WorkspaceTools.Evidence.TEST_FAILED;
+        else evidence = passed ? WorkspaceTools.Evidence.COMMAND_OK : WorkspaceTools.Evidence.COMMAND_FAILED;
         return new WorkspaceTools.Result(
                 passed,
                 "命令 " + value.id() + "\n状态：" + value.status() + "\n退出码：" + value.exitCode() + "\n" + value.detail()
                         + "\nstdout:\n" + value.stdout() + "\nstderr:\n" + value.stderr(),
                 java.util.List.of(),
-                runsTests(value.command())
-                        ? (passed ? WorkspaceTools.Evidence.TEST_OK : WorkspaceTools.Evidence.TEST_FAILED)
-                        : passed ? WorkspaceTools.Evidence.COMMAND_OK : WorkspaceTools.Evidence.COMMAND_FAILED);
+                evidence,
+                test
+                        ? new WorkspaceTools.TestTarget(
+                                value.directory(), value.command().strip())
+                        : null);
     }
 }

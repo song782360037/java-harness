@@ -121,7 +121,8 @@ public class SessionController {
                 : store.createSessionInWorkspace(request.title(), request.workspaceId());
         if (!Boolean.TRUE.equals(request.useWorktree())) return created;
         try {
-            return worktrees.enable(created.id(), request.branchName(), request.baseRef())
+            return worktrees
+                    .enable(created.id(), request.branchName(), request.baseRef())
                     .session();
         } catch (RuntimeException error) {
             try {
@@ -189,9 +190,7 @@ public class SessionController {
         flows.requireOrdinary(id);
         bots.requireOrdinary(id);
         worktrees.cleanupBeforeDeleteSession(
-                id,
-                request != null && request.forceWorktree(),
-                request != null && request.deleteBranch());
+                id, request != null && request.forceWorktree(), request != null && request.deleteBranch());
         store.deleteSession(id);
     }
 
@@ -232,7 +231,8 @@ public class SessionController {
                         scenario,
                         selection,
                         mode,
-                        inputs.resolve(id, request.mentions(), request.attachmentIds()));
+                        inputs.resolve(id, request.mentions(), request.attachmentIds())
+                                .fromComposer());
         // 首个任务创建成功即触发 AI 命名，与任务执行并行；占位标题用于识别用户是否已手动改名。
         if (result.created()) {
             var snapshot = store.snapshot(id);
@@ -246,11 +246,13 @@ public class SessionController {
 
     /** Start an explicit read-only reconciliation without replaying previous tool calls. */
     @PostMapping(value = "/sessions/{id}/runs/{runId}/resume", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Run> resume(@PathVariable String id, @PathVariable String runId, @RequestBody ResumeRun request) {
+    public ResponseEntity<Run> resume(
+            @PathVariable String id, @PathVariable String runId, @RequestBody ResumeRun request) {
         flows.requireOrdinary(id);
         bots.requireOrdinary(id);
         var result = engine.resume(id, runId, request.requestId());
-        return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(result.run());
+        return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK)
+                .body(result.run());
     }
 
     @PostMapping(value = "/runs/{id}/cancel", consumes = MediaType.APPLICATION_JSON_VALUE)

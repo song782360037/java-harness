@@ -8,7 +8,18 @@ import java.util.Objects;
  * 用户随提问附带的输入：context 是引用文件、上传文本等整理成的 {@code <attached_context>} 块，
  * 随本轮用户消息进入会话历史；images 只随本轮请求发送，历史中由 context 里的图片占位代替。
  */
-public record RunInput(String context, List<ModelImage> images, String identity, List<String> attachmentIds) {
+public record RunInput(
+        String context, List<ModelImage> images, String identity, List<String> attachmentIds, boolean interactive) {
+    /** Background integrations cannot opt in through text, tool parameters or a client-side session id. */
+    public RunInput(String context, List<ModelImage> images, String identity, List<String> attachmentIds) {
+        this(context, images, identity, attachmentIds, false);
+    }
+
+    /** Only the local interactive controller and its follow-ups set this origin. */
+    public RunInput fromComposer() {
+        return new RunInput(context, images, identity, attachmentIds, true);
+    }
+
     public static final String TAG = "<attached_context>";
     public static final RunInput EMPTY = new RunInput("", List.of());
 

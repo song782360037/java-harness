@@ -14,8 +14,10 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,12 +32,42 @@ import org.springframework.transaction.support.TransactionTemplate;
 public final class FileChangeService {
     /** Version-control, tooling and agent-instruction locations that change how later commands or runs behave. */
     private static final Set<String> PROTECTED_DIRECTORIES = Set.of(
-            ".mvn", ".vscode", ".husky", ".github", ".gitlab", ".claude", ".codex", ".agents", ".devcontainer",
-            ".cargo", ".yarn", ".gradle");
+            ".mvn",
+            ".vscode",
+            ".husky",
+            ".github",
+            ".gitlab",
+            ".claude",
+            ".codex",
+            ".agents",
+            ".devcontainer",
+            ".cargo",
+            ".yarn",
+            ".gradle");
+
     private static final Set<String> PROTECTED_FILES = Set.of(
-            ".gitconfig", ".gitmodules", ".gitattributes", ".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml",
-            ".envrc", ".bashrc", ".zshrc", ".profile", ".bash_profile", ".pre-commit-config.yaml", "lefthook.yml",
-            ".mcp.json", ".claude.json", ".gitlab-ci.yml", "mvnw", "mvnw.cmd", "gradlew", "gradlew.bat", "agents.md",
+            ".gitconfig",
+            ".gitmodules",
+            ".gitattributes",
+            ".npmrc",
+            ".yarnrc",
+            ".yarnrc.yml",
+            "bunfig.toml",
+            ".envrc",
+            ".bashrc",
+            ".zshrc",
+            ".profile",
+            ".bash_profile",
+            ".pre-commit-config.yaml",
+            "lefthook.yml",
+            ".mcp.json",
+            ".claude.json",
+            ".gitlab-ci.yml",
+            "mvnw",
+            "mvnw.cmd",
+            "gradlew",
+            "gradlew.bat",
+            "agents.md",
             "claude.md");
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -51,7 +83,9 @@ public final class FileChangeService {
             rs.getString("status"),
             rs.getString("detail"),
             rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-            rs.getString("decided_by"));
+            rs.getString("decided_by"),
+            rs.getString("proposed_content"),
+            rs.getString("block_states"));
 
     public FileChangeService(JdbcTemplate jdbc, TransactionTemplate tx, SessionStore sessions) {
         this.jdbc = jdbc;
@@ -60,8 +94,8 @@ public final class FileChangeService {
         this.policy = new ApprovalPolicy(jdbc);
         synchronized (sessions) {
             // Never guess whether a write completed, or replay a write after process loss.
-            for (FileChange change : jdbc.query(
-                    "SELECT * FROM harness_file_change WHERE status IN ('APPLYING','REVERTING')", MAPPER))
+            for (FileChange change :
+                    jdbc.query("SELECT * FROM harness_file_change WHERE status IN ('APPLYING','REVERTING')", MAPPER))
                 settle(change, "UNCERTAIN", "应用过程中服务中断，请检查磁盘文件；不会自动重试");
         }
     }
@@ -110,10 +144,13 @@ public final class FileChangeService {
             Run run = sessions.run(runId);
             if (run.status() != RunStatus.RUNNING || !run.workspace().equals(workspace) || workspace.isEmpty())
                 throw new HarnessException("CONFLICT", "任务已停止或工作区不匹配，不能生成修改");
-            if (callId.indexOf(':') == 36 && jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM harness_run WHERE parent_run_id=? AND id=? AND status<>'RUNNING'",
-                    Integer.class, runId, callId.substring(0, 36)) > 0)
-                throw new HarnessException("CONFLICT", "子任务已停止，不能生成修改");
+            if (callId.indexOf(':') == 36
+                    && jdbc.queryForObject(
+                                    "SELECT COUNT(*) FROM harness_run WHERE parent_run_id=? AND id=? AND status<>'RUNNING'",
+                                    Integer.class,
+                                    runId,
+                                    callId.substring(0, 36))
+                            > 0) throw new HarnessException("CONFLICT", "子任务已停止，不能生成修改");
             var existing =
                     jdbc.query("SELECT * FROM harness_file_change WHERE run_id=? AND call_id=?", MAPPER, runId, callId);
             if (!existing.isEmpty()) return existing.getFirst();
@@ -181,9 +218,7 @@ public final class FileChangeService {
                     return settle(change, "UNCERTAIN", "无法确认写入结果，请检查文件与目录权限；不会自动重试");
                 }
                 return settle(
-                        change,
-                        "APPLIED",
-                        operation.equals("delete") ? "已直接从工作区删除，可在差异卡片中撤销恢复" : "已直接写入工作区，可在差异卡片中撤销");
+                        change, "APPLIED", operation.equals("delete") ? "已直接从工作区删除，可在差异卡片中撤销恢复" : "已直接写入工作区，可在差异卡片中撤销");
             } catch (IOException | IllegalArgumentException error) {
                 throw new HarnessException(
                         "INVALID", "无法生成修改：路径须在工作区内且父目录已存在；仅支持 1 MiB 内 UTF-8 文本；old_text 须匹配原文，修改不能为空操作");
@@ -201,6 +236,35 @@ public final class FileChangeService {
     }
 
     public FileChange apply(String id) {
+        return apply(id, null);
+    }
+
+    /** 分块操作须基于客户端看到的状态，旧窗口不得撤销新一轮审核的结果。 */
+    public FileChange reviewBlocks(String id, String action, String blockStates, List<Integer> selected) {
+        synchronized (sessions) {
+            FileChange change = get(id);
+            boolean undo = "revert".equals(action);
+            if (!undo && !"apply".equals(action)) throw new HarnessException("INVALID", "请选择应用或撤销");
+            if (!change.status().equals(undo ? "APPLIED" : "PENDING")
+                    || !change.blockStates().equals(blockStates))
+                throw new HarnessException("CONFLICT", "文件审核状态已变化，请刷新后重新选择");
+            var selection = FileChangeBlocks.select(change, selected, undo);
+            if (undo && !selection.states().contains("A")) return revert(id);
+            if (!undo && !selection.states().contains("R")) return apply(id);
+            try {
+                WorkspaceFileEditor.validate(selection.content());
+            } catch (IOException error) {
+                throw new HarnessException("INVALID", "组合后的文件超出 1 MiB 或不是有效的 UTF-8 文本");
+            }
+            if (selection.content().equals(change.beforeContent())
+                    || selection.content().equals(change.afterContent()))
+                throw new HarnessException("INVALID", "所选修改块未形成独立变化，请调整选择");
+            return undo ? revert(id, selection) : apply(id, selection);
+        }
+    }
+
+    /** 整份与部分应用共用会话和磁盘检查。 */
+    private FileChange apply(String id, FileChangeBlocks.Selection selection) {
         synchronized (sessions) {
             FileChange change = get(id);
             if (change.status().equals("APPLIED")) return change;
@@ -229,19 +293,28 @@ public final class FileChangeService {
                 if (change.operation().equals("delete")) {
                     files.delete(location.relative(), change.beforeContent());
                 } else {
-                    files.apply(location.relative(), change.beforeContent(), change.afterContent());
+                    files.apply(
+                            location.relative(),
+                            change.beforeContent(),
+                            selection == null ? change.afterContent() : selection.content());
                 }
             } catch (WorkspaceFileEditor.FileConflict | FileAlreadyExistsException error) {
                 return settle(change, "CONFLICT", "应用前文件发生变化，未覆盖；请重新生成修改");
             } catch (IOException | RuntimeException error) {
                 return settle(change, "UNCERTAIN", "无法确认应用结果，请检查文件与目录权限；不会自动重试");
             }
+            if (selection != null) return saveSelection(change, selection);
             return settle(change, "APPLIED", change.operation().equals("delete") ? "已从工作区删除" : "已应用到工作区");
         }
     }
 
     /** Restore an applied edit while the session is idle and the file still holds the edited content. */
     public FileChange revert(String id) {
+        return revert(id, null);
+    }
+
+    /** 整份与部分撤销只允许在磁盘仍等于上次应用结果时执行。 */
+    private FileChange revert(String id, FileChangeBlocks.Selection selection) {
         synchronized (sessions) {
             FileChange change = get(id);
             if (change.status().equals("REVERTED")) return change;
@@ -258,8 +331,7 @@ public final class FileChangeService {
                 files = new WorkspaceFileEditor(location.root());
                 String expectedOnDisk = change.operation().equals("delete") ? null : change.afterContent();
                 if (!files.matches(files.resolve(location.relative()), expectedOnDisk))
-                    throw new HarnessException(
-                            "CONFLICT", "文件之后又被修改（可能是同一任务的后续修改），请先撤销后面的修改或手动处理");
+                    throw new HarnessException("CONFLICT", "文件之后又被修改（可能是同一任务的后续修改），请先撤销后面的修改或手动处理");
             } catch (IOException | IllegalArgumentException error) {
                 throw new HarnessException("CONFLICT", "文件或目录不可访问、编码改变或存在链接，未撤销");
             }
@@ -273,14 +345,80 @@ public final class FileChangeService {
                     Path path = files.resolve(location.relative());
                     if (!files.matches(path, change.afterContent())) throw new WorkspaceFileEditor.FileConflict();
                     Files.delete(path);
-                } else files.apply(location.relative(), change.afterContent(), change.beforeContent());
+                } else
+                    files.apply(
+                            location.relative(),
+                            change.afterContent(),
+                            selection == null ? change.beforeContent() : selection.content());
             } catch (WorkspaceFileEditor.FileConflict | FileAlreadyExistsException error) {
                 settle(change, "APPLIED", applied);
                 throw new HarnessException("CONFLICT", "撤销前文件发生变化，未覆盖；请检查文件");
             } catch (IOException | RuntimeException error) {
                 return settle(change, "UNCERTAIN", "无法确认撤销结果，请检查文件；不会自动重试");
             }
+            if (selection != null) return saveSelection(change, selection);
             return settle(change, "REVERTED", "已撤销，文件恢复为修改前的内容");
+        }
+    }
+
+    /** 首次分块时保留完整提案，after_content 始终对应实际写入版本，供后续撤销和检查点校验。 */
+    private FileChange saveSelection(FileChange change, FileChangeBlocks.Selection selection) {
+        long kept = selection.states().chars().filter(state -> state == 'A').count();
+        return tx.execute(ignored -> {
+            jdbc.update(
+                    """
+                    UPDATE harness_file_change SET status='APPLIED',detail=?,proposed_content=?,
+                        after_content=?,block_states=? WHERE id=?
+                    """,
+                    "已保留 " + kept + " / " + selection.states().length() + " 处修改",
+                    change.proposedContent() == null ? change.afterContent() : change.proposedContent(),
+                    selection.content(),
+                    selection.states(),
+                    change.id());
+            sessions.fileChangesUpdated(change.runId());
+            return get(change.id());
+        });
+    }
+
+    /** 续验必须来自完整应用的同一轮，且对应文件仍然是该轮最后一次写入的内容。 */
+    public boolean readyToVerify(String runId) {
+        synchronized (sessions) {
+            Run run = sessions.run(runId);
+            if (run.status() != RunStatus.COMPLETED
+                    || !sessions.snapshot(run.sessionId()).session().workspace().equals(run.workspace())) return false;
+            var changes = list(runId);
+            if (changes.isEmpty()
+                    || changes.stream()
+                            .anyMatch(change -> !"APPLIED".equals(change.status())
+                                    || !change.blockStates().isEmpty())) return false;
+            try {
+                preflightRevert(changes.reversed(), run.workspace());
+                return true;
+            } catch (HarnessException error) {
+                return false;
+            }
+        }
+    }
+
+    /** 逆序模拟所有撤销，先检查全组文件，再由实际撤销逐次校验，避免已知冲突导致部分回退。 */
+    public void preflightRevert(List<FileChange> changes, String workspace) {
+        var restored = new HashMap<Path, String>();
+        for (FileChange change : changes) {
+            if (!sessions.run(change.runId()).workspace().equals(workspace))
+                throw new HarnessException("CONFLICT", "会话工作区已改变，无法回退 " + change.path());
+            WorkspaceRoots.Target location = WorkspaceRoots.target(workspace, change.path());
+            try {
+                var files = new WorkspaceFileEditor(location.root());
+                Path path = files.resolve(location.relative());
+                String expected = change.operation().equals("delete") ? null : change.afterContent();
+                boolean matches = restored.containsKey(path)
+                        ? Objects.equals(restored.get(path), expected)
+                        : files.matches(path, expected);
+                if (!matches) throw new HarnessException("CONFLICT", change.path() + " 在修改后又发生变化，未回退任何文件");
+                restored.put(path, change.beforeContent());
+            } catch (IOException | IllegalArgumentException error) {
+                throw new HarnessException("CONFLICT", change.path() + " 无法读取，未回退任何文件");
+            }
         }
     }
 

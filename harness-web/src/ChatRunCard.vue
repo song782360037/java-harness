@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
-import { effortShortLabel, isActive, type ModelProfile, type Run, type RunStatus, type SubagentRun } from './api'
+import { effortShortLabel, isActive, type FollowUp, type ModelProfile, type Run, type RunStatus, type SubagentRun } from './api'
 import { isImage, type Attachment } from './composer'
 import { workspaceSummary } from './workspaces'
 import ArtifactCards from './ArtifactCards.vue'
@@ -24,6 +24,10 @@ const props = defineProps<{
   connected: boolean
   sessionWorkspace: string
   sessionLocked: boolean
+  commentsDisabled: boolean
+  verified: boolean
+  ordinary: boolean
+  supplements?: FollowUp[]
   forking?: boolean
   toolRevision: number
   stepRevision: number
@@ -38,6 +42,9 @@ const emit = defineEmits<{
   timelineLoaded: []
   fork: [run: Run]
   rewind: [run: Run]
+  comment: [text: string]
+  verify: [runId: string]
+  resume: [runId: string]
 }>()
 
 const labels: Record<RunStatus, string> = {
@@ -56,6 +63,9 @@ const copyError = ref('')
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 
 const active = computed(() => isActive(props.run))
+const canRecover = computed(() => props.ordinary && !props.sessionLocked && !props.run.recoveryOf && props.run.scenario === 'NORMAL'
+  && props.run.provider !== 'external-acp' && props.sessionWorkspace === props.run.workspace
+  && ['CANCELLED', 'FAILED', 'TIMED_OUT', 'INTERRUPTED'].includes(props.run.status))
 const desktopActive = computed(() => props.run.status === 'RUNNING' || (props.subagents ?? []).some(sub => sub.run.status === 'RUNNING'))
 const subagentRunIds = computed(() => (props.subagents ?? []).map(sub => sub.run.id))
 const effectiveAnswer = computed(() => answer.value ?? props.run.output)
@@ -107,15 +117,18 @@ onUnmounted(() => clearTimeout(copyTimer))
   <article class="run-card" :class="{ 'is-fresh': fresh }">
     <div class="user-message-wrap" @animationend="emit('freshEnd')"><p class="user-message">{{ run.prompt }}</p><ul v-if="attachments.length" class="message-attachments" aria-label="消息附件"><li v-for="item in attachments" :key="item.id"><a :href="`/api/attachments/${item.id}/content`" target="_blank" rel="noopener" :title="item.name"><img v-if="isImage(item.mediaType)" :src="`/api/attachments/${item.id}/content`" :alt="item.name" loading="lazy" /><template v-else><UiIcon name="file" :size="15" /><span>{{ item.name }}</span></template></a></li></ul></div>
     <section class="response" :aria-label="run.model + ' 的回答'">
+      <p v-for="item in supplements" :key="item.requestId" class="run-supplement"><span>已补充</span>{{ item.prompt }}</p>
       <div class="assistant-heading"><UiIcon v-if="run.provider === 'external-acp'" name="puzzle" :size="22" /><img v-else class="brand-icon" src="/harness-icon.svg" width="22" height="22" alt="" /><strong>{{ run.provider === 'external-acp' ? run.model : 'Harness' }}</strong><span v-if="active" class="working-label"><span class="activity-dot"></span>{{ activityLabel }}</span></div>
       <RunTimeline :run="run" :revision="timelineRevision" :subagents="subagents" @answer="answer = $event" @loaded="emit('timelineLoaded')" />
       <MemoryUsage v-if="run.provider !== 'external-acp'" :run-id="run.id" :revision="`${run.status}:${run.context ? 'prepared' : 'pending'}`" />
       <p v-if="active ? !run.output && (browserActivity || desktopActivity || questionActivity || pluginActivity || commandActivity) : !effectiveAnswer" class="output-placeholder">{{ active ? `${activityLabel}，请查看下方操作卡片。` : '本次没有生成回答。' }}</p>
       <p v-if="run.detail" class="run-notice" :class="{ 'has-error': ['FAILED', 'TIMED_OUT', 'INTERRUPTED'].includes(run.status) }">{{ run.detail }}</p>
+      <button v-if="canRecover" type="button" class="composer-chip" title="核对执行记录和当前工作区，不会重新执行旧操作" @click="emit('resume', run.id)"><UiIcon name="refresh" :size="14" />只读恢复</button>
       <ExternalAgentRequests v-if="run.provider === 'external-acp'" :run-id="run.id" :revision="`${run.status}:${questionRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="questionActivity = $event" />
       <template v-else>
         <ArtifactCards v-if="run.workspace" :run-id="run.id" :workspace="run.workspace" :revision="`${run.status}:${changeRevision}:${connected}`" />
-        <FileChanges v-if="run.workspace" :run-id="run.id" :revision="`${run.status}:${changeRevision}:${connected}`" :can-apply="run.status === 'COMPLETED' && !sessionLocked && sessionWorkspace === run.workspace" :can-revert="!active && !sessionLocked && sessionWorkspace === run.workspace" />
+        <FileChanges v-if="run.workspace" :run-id="run.id" :revision="`${run.status}:${changeRevision}:${connected}`" :can-apply="run.status === 'COMPLETED' && !sessionLocked && sessionWorkspace === run.workspace" :can-revert="!active && !sessionLocked && sessionWorkspace === run.workspace"
+          :comment-disabled="commentsDisabled" :verify-disabled="verified || run.interactive === false" @comment="emit('comment', $event)" @verify="emit('verify', $event)" />
         <Questions :run-id="run.id" :revision="`${run.status}:${questionRevision}:${connected}`" :active="run.status === 'RUNNING'" @activity="questionActivity = $event" />
         <DesktopApprovals :run-id="run.id" :subagent-run-ids="subagentRunIds" :revision="`${run.status}:${desktopApprovalRevision}:${toolRevision}:${connected}`" :active="desktopActive" @activity="desktopActivity = $event" />
         <BrowserApprovals :run-id="run.id" :subagent-run-ids="subagentRunIds" :revision="`${run.status}:${desktopApprovalRevision}:${toolRevision}:${connected}`" :active="desktopActive" @activity="browserActivity = $event" />
@@ -128,6 +141,8 @@ onUnmounted(() => clearTimeout(copyTimer))
   </article>
 </template>
 <style scoped>
+.run-supplement { margin: 0 0 12px auto; width: fit-content; max-width: 92%; padding: 8px 12px; background: var(--subtle); border-radius: var(--radius-md); white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-supplement span { margin-right: 8px; color: var(--muted); font-size: var(--font-caption); }
 .footer-copy-btn.copied {
   width: auto;
   display: inline-flex;

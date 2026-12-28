@@ -95,6 +95,7 @@ export interface RunStep { step: number; outputStart: number; reasoning: string;
 export interface FileChange {
   id: string; runId: string; path: string; operation: 'replace' | 'create' | 'delete'; beforeContent: string | null
   afterContent: string; status: string; detail: string; createdAt: string; decidedBy: string | null
+  proposedContent: string | null; blockStates: string
 }
 export interface CommandExecution {
   id: string; runId: string; command: string; directory: string; shell: string; purpose: string
@@ -119,7 +120,13 @@ export interface Run {
   id: string; sessionId: string; requestId: string; prompt: string; scenario: string
   status: RunStatus; output: string; detail: string; createdAt: string; provider: string; model: string
   context: ContextSummary | null; workspace: string; modelProfileId: string; reasoningEffort: string
+  recoveryOf?: string | null; verificationOf?: string | null; interactive?: boolean
 }
+export interface FollowUp {
+  requestId: string; runId: string; prompt: string; mode: 'STEER' | 'QUEUE'
+  status: 'PENDING' | 'DELIVERED' | 'PAUSED'; revision: number
+}
+export type FollowUpAction = 'EDIT' | 'DELETE' | 'UP' | 'DOWN' | 'SEND'
 export interface SessionUsage { inputTokens: number; outputTokens: number; cachedTokens: number; durationMillis: number; lastInputTokens: number }
 /** 父运行的 delegate_task 调用创建的子智能体运行。 */
 export interface SubagentRun { parentRunId: string; parentCallId: string; agent: string; run: Run }
@@ -144,7 +151,7 @@ export interface ExternalInteraction {
   schema: { properties: Record<string, ExternalField>; required?: string[] } | null
   answer?: unknown
 }
-export interface RunEvent { sessionId: string; seq: number; runId: string | null; type: string }
+export interface RunEvent { sessionId: string; seq: number; runId: string | null; type: string; text?: string }
 export const isActive = (run: Run) => ['QUEUED', 'RUNNING', 'CANCELLING'].includes(run.status)
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message) }

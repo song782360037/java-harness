@@ -25,6 +25,34 @@ import java.util.List;
 public interface SessionStore {
     record Submission(Run run, boolean created) {}
 
+    /** User guidance waiting for the next model step in this run. */
+    record Steering(String requestId, String prompt) {
+        public String suffix() {
+            return "\n\n[用户在执行中追加的要求，以此为准]\n" + prompt;
+        }
+    }
+
+    /** Adapters without interactive follow-ups have no pending input. */
+    default List<Steering> pendingSteering(String runId) {
+        return List.of();
+    }
+
+    /** Restore delivered corrections without replaying attachments or model context. */
+    default String effectivePrompt(Run run) {
+        return run.prompt();
+    }
+
+    /** Commit delivery together with the step that includes the guidance. */
+    default void saveModelRequest(ModelRequest request, List<Steering> steering) {
+        if (!steering.isEmpty()) throw new UnsupportedOperationException("Run steering not supported");
+        saveModelRequest(request);
+    }
+
+    /** Notify session subscribers after a follow-up change. */
+    default void followUpsUpdated(String runId) {
+        commandsUpdated(runId);
+    }
+
     record Origin(String serviceFingerprint, String recoveryOf) {}
 
     /** Legacy stores cannot attest to a previous endpoint. */

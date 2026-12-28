@@ -50,6 +50,7 @@ import dev.javaharness.server.service.ExternalAgentCatalog;
 import dev.javaharness.server.service.ExternalAgentRuns;
 import dev.javaharness.server.service.FlowOrchestrator;
 import dev.javaharness.server.service.FlowService;
+import dev.javaharness.server.service.FollowUpService;
 import dev.javaharness.server.service.GitChangesService;
 import dev.javaharness.server.service.ImGatewayService;
 import dev.javaharness.server.service.LlmApprovalJudge;
@@ -211,7 +212,8 @@ public class RuntimeConfiguration {
                 commands,
                 plugins,
                 unattended);
-        settings.useAgentModels(java.util.Map.of("explore", explore, "general", general, "desktop", desktop, "browser", browser));
+        settings.useAgentModels(
+                java.util.Map.of("explore", explore, "general", general, "desktop", desktop, "browser", browser));
         return settings;
     }
 
@@ -325,8 +327,17 @@ public class RuntimeConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    AgentEngine agentEngine(SessionStore store, RunConfigurationSource configurations, MemoryService memories) {
-        return new DefaultAgentEngine(store, configurations, memories, java.util.List.of(new SecretRedactor()));
+    AgentEngine agentEngine(
+            SessionStore store,
+            RunConfigurationSource configurations,
+            MemoryService memories,
+            ObjectProvider<FollowUpService> followUps) {
+        return new DefaultAgentEngine(
+                store,
+                configurations,
+                memories,
+                java.util.List.of(new SecretRedactor()),
+                run -> followUps.getObject().completed(run));
     }
 
     /** 复用本地数据库保存长期记忆，不额外启动外部服务。 */

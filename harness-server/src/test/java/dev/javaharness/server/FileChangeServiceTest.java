@@ -3,6 +3,7 @@ package dev.javaharness.server;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.javaharness.adapters.session.JdbcSessionStore;
+import dev.javaharness.adapters.workspace.FileChangeBlocks;
 import dev.javaharness.adapters.workspace.FileChangeService;
 import dev.javaharness.spi.HarnessException;
 import dev.javaharness.spi.model.ModelInfo;
@@ -78,12 +79,91 @@ class FileChangeServiceTest {
         sessions.transition(run.id(), RunStatus.COMPLETED, "");
     }
 
+    /** 三个独立修改覆盖插入、替换与末行无换行，并保留 BOM 和 CRLF。 */
+    FileChange proposeBlocks() throws Exception {
+        String before = "\uFEFFhead\r\none\r\nkeep\r\ntwo\r\nend\r\n";
+        Files.writeString(directory.resolve("App.java"), before);
+        return changes.propose(
+                run.id(),
+                "blocks",
+                workspace,
+                "App.java",
+                "replace",
+                before,
+                "\uFEFFhead\nadded\none\nkeep\nchanged\nend\nlast");
+    }
+
+    @Test
+    void partialApplyAndUndoPreserveOriginalProposalAndRemainingBlocks() throws Exception {
+        var change = proposeBlocks();
+        assertThat(FileChangeBlocks.split(change)).hasSize(3);
+        assertThatThrownBy(() -> changes.reviewBlocks(change.id(), "apply", "", List.of(0)))
+                .hasMessageContaining("正常完成");
+        complete();
+        for (List<Integer> bad : List.of(List.<Integer>of(), List.of(-1), List.of(1, 1), List.of(3))) {
+            assertThatThrownBy(() -> changes.reviewBlocks(change.id(), "apply", "", bad))
+                    .isInstanceOf(HarnessException.class);
+        }
+        assertThat(changes.readyToVerify(run.id())).isFalse();
+        FileChange applied = changes.reviewBlocks(change.id(), "apply", "", List.of(0, 2));
+        assertThat(applied.proposedContent()).isEqualTo(change.afterContent());
+        assertThat(applied.blockStates()).isEqualTo("ARA");
+        assertThat(applied.afterContent()).isEqualTo("\uFEFFhead\r\nadded\r\none\r\nkeep\r\ntwo\r\nend\r\nlast");
+        assertThat(Files.readString(directory.resolve("App.java"))).isEqualTo(applied.afterContent());
+        assertThat(changes.readyToVerify(run.id())).isFalse();
+        assertThatThrownBy(() -> changes.reviewBlocks(change.id(), "revert", "ARA", List.of(1)))
+                .isInstanceOf(HarnessException.class);
+        FileChange undone = changes.reviewBlocks(change.id(), "revert", "ARA", List.of(0));
+        assertThat(undone.blockStates()).isEqualTo("URA");
+        assertThat(undone.proposedContent()).isEqualTo(change.afterContent());
+        assertThat(Files.readString(directory.resolve("App.java"))).isEqualTo(change.beforeContent() + "last");
+        assertThatThrownBy(() -> changes.reviewBlocks(change.id(), "revert", "ARA", List.of(2)))
+                .hasMessageContaining("状态已变化");
+        assertThat(changes.reviewBlocks(change.id(), "revert", "URA", List.of(2))
+                        .status())
+                .isEqualTo("REVERTED");
+        assertThat(Files.readString(directory.resolve("App.java"))).isEqualTo(change.beforeContent());
+    }
+
+    @Test
+    void blockUndoAndVerificationRefuseExternalEdits() throws Exception {
+        var change = proposeBlocks();
+        complete();
+        changes.apply(change.id());
+        assertThat(changes.readyToVerify(run.id())).isTrue();
+        Files.writeString(directory.resolve("App.java"), "IDE edit");
+        assertThat(changes.readyToVerify(run.id())).isFalse();
+        assertThatThrownBy(() -> changes.reviewBlocks(change.id(), "revert", "", List.of(0)))
+                .hasMessageContaining("之后又被修改");
+        assertThat(Files.readString(directory.resolve("App.java"))).isEqualTo("IDE edit");
+        assertThat(changes.find(change.id()).status()).isEqualTo("APPLIED");
+    }
+
+    @Test
+    void rejectedOrConflictingGroupCannotContinueVerification() throws Exception {
+        var accepted = replace();
+        var rejected = create("new.txt");
+        complete();
+        changes.apply(accepted.id());
+        changes.reject(rejected.id());
+        assertThat(changes.readyToVerify(run.id())).isFalse();
+        run = start();
+        var conflict = proposeBlocks();
+        complete();
+        Files.writeString(directory.resolve("App.java"), "IDE edit");
+        assertThat(changes.reviewBlocks(conflict.id(), "apply", "", List.of(0)).status())
+                .isEqualTo("CONFLICT");
+        assertThat(changes.readyToVerify(run.id())).isFalse();
+        assertThat(Files.readString(directory.resolve("App.java"))).isEqualTo("IDE edit");
+    }
+
     @Test
     void closedChildCannotWriteEvenWhileRootIsRunning() {
         var child = sessions.startSubagent(run.id(), "task", "general", "edit");
         sessions.transition(child.id(), RunStatus.CANCELLING, "stop");
-        assertThatThrownBy(() -> changes.propose(run.id(), child.id() + ":edit", workspace,
-                "App.java", "replace", "value = 1", "value = 2")).hasMessageContaining("子任务已停止");
+        assertThatThrownBy(() -> changes.propose(
+                        run.id(), child.id() + ":edit", workspace, "App.java", "replace", "value = 1", "value = 2"))
+                .hasMessageContaining("子任务已停止");
         assertThat(changes.list(run.id())).isEmpty();
     }
 

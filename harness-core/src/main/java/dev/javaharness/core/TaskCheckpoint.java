@@ -28,7 +28,7 @@ record TaskCheckpoint(Run source, RunInput input) implements RunExtension {
             throw new HarnessException("CONFLICT", "请先切回原工作区");
         if (store.origin(id).recoveryOf() != null) throw new HarnessException("CONFLICT", "恢复任务无法再次恢复，请从原任务发起");
         var evidence = new StringBuilder("原始目标：")
-                .append(WorkingContext.excerpt(source.prompt(), 1400))
+                .append(WorkingContext.excerpt(store.effectivePrompt(source), 1400))
                 .append("\n结束状态：")
                 .append(source.status())
                 .append("\n");

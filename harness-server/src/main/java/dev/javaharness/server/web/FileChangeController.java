@@ -1,5 +1,6 @@
 package dev.javaharness.server.web;
 
+import dev.javaharness.adapters.workspace.FileChangeBlocks;
 import dev.javaharness.adapters.workspace.FileChangeService;
 import dev.javaharness.adapters.workspace.RunArtifacts;
 import dev.javaharness.spi.workspace.FileChange;
@@ -27,6 +28,20 @@ public class FileChangeController {
     }
 
     public record OpenRequest(String action) {}
+
+    public record BlockRequest(String action, String blockStates, List<Integer> selected) {}
+
+    /** 展开时按需计算独立块，避免加载历史会话时重复计算差异。 */
+    @GetMapping("/file-changes/{id}/blocks")
+    public List<FileChangeBlocks.Block> blocks(@PathVariable String id) {
+        return FileChangeBlocks.split(changes.find(id));
+    }
+
+    /** 应用所选块并拒绝其余块，或撤销所选已写入块。 */
+    @PostMapping(value = "/file-changes/{id}/blocks", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public FileChange reviewBlocks(@PathVariable String id, @RequestBody BlockRequest request) {
+        return changes.reviewBlocks(id, request.action(), request.blockStates(), request.selected());
+    }
 
     @GetMapping("/runs/{id}/file-changes")
     public List<FileChange> list(@PathVariable String id) {

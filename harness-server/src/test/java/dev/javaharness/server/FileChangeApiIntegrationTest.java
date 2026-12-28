@@ -6,6 +6,8 @@ import static org.awaitility.Awaitility.await;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import dev.javaharness.adapters.SimulatedModelProvider;
+import dev.javaharness.adapters.workspace.FileChangeService;
 import dev.javaharness.spi.model.ModelMessage;
 import dev.javaharness.spi.run.RunStatus;
 import dev.javaharness.spi.session.SessionStore;
@@ -60,6 +62,9 @@ class FileChangeApiIntegrationTest {
     @Autowired
     SessionStore sessions;
 
+    @Autowired
+    FileChangeService files;
+
     private final HttpClient client = HttpClient.newHttpClient();
 
     URI uri(String path) {
@@ -89,6 +94,31 @@ class FileChangeApiIntegrationTest {
                 "function",
                 "function",
                 Map.of("name", name, "arguments", json.writeValueAsString(args)));
+    }
+
+    @Test
+    void blockApiUsesServerSideProposalAndRejectsStaleActions(@TempDir Path workspace) throws Exception {
+        var session = sessions.createSession("分块审核", workspace.toRealPath().toString());
+        var run = sessions.submit(
+                        session.id(),
+                        UUID.randomUUID().toString(),
+                        "修改",
+                        "NORMAL",
+                        new SimulatedModelProvider(1).info())
+                .run();
+        sessions.transition(run.id(), RunStatus.RUNNING, "");
+        Files.writeString(workspace.resolve("review"), "one\nkeep\ntwo\n");
+        var change = files.propose(
+                run.id(), "edit", session.workspace(), "review", "replace", "one\nkeep\ntwo\n", "first\nkeep\n");
+        sessions.completeRun(run.id(), List.of(new ModelMessage("user", "修改"), new ModelMessage("assistant", "ok")));
+        String path = "/file-changes/" + change.id() + "/blocks";
+        assertThat(json.readTree(get(path).body())).hasSize(2);
+        var body = Map.of("action", "apply", "selected", List.of(1), "blockStates", "");
+        var saved = post(path, body);
+        assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+        assertThat(json.readTree(saved.body()).path("blockStates").asText()).isEqualTo("RA");
+        assertThat(Files.readString(workspace.resolve("review"))).isEqualTo("one\nkeep\n");
+        assertThat(post(path, body).statusCode()).isEqualTo(409);
     }
 
     @Test
@@ -214,7 +244,8 @@ class FileChangeApiIntegrationTest {
             assertThat(artifacts.get(0).path("changeId").asText()).isEqualTo(edit);
             assertThat(artifacts.get(0).path("state").asText()).isEqualTo("FILE");
             assertThat(get("/file-changes/" + edit + "/content").body()).contains("value = 2");
-            assertThat(post("/file-changes/" + edit + "/open", Map.of("action", "delete")).statusCode())
+            assertThat(post("/file-changes/" + edit + "/open", Map.of("action", "delete"))
+                            .statusCode())
                     .isEqualTo(400);
             assertThat(post("/file-changes/" + edit + "/apply", Map.of()).statusCode())
                     .isEqualTo(200);
@@ -223,7 +254,8 @@ class FileChangeApiIntegrationTest {
             assertThat(workspace.resolve("New.txt")).doesNotExist();
             assertThat(post("/file-changes/" + create + "/apply", Map.of()).statusCode())
                     .isEqualTo(409);
-            assertThat(post("/file-changes/" + create + "/open", Map.of("action", "reveal")).statusCode())
+            assertThat(post("/file-changes/" + create + "/open", Map.of("action", "reveal"))
+                            .statusCode())
                     .isEqualTo(409);
             assertThat(get("/runs/missing/file-changes").statusCode()).isEqualTo(404);
             assertThat(post("/file-changes/missing/apply", Map.of()).statusCode())

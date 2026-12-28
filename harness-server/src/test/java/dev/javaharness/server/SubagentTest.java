@@ -161,6 +161,62 @@ class SubagentTest {
     }
 
     @Test
+    void aDelegatedWriteAfterTestingRequiresANewTestBatch() throws Exception {
+        var tested = new CountDownLatch(1);
+        var versions = new CopyOnWriteArrayList<String>();
+        var file = directory.resolve("App.java");
+        var original = tools;
+        tools = new WorkspaceTools() {
+            public String workspace() {
+                return original.workspace();
+            }
+
+            public List<ToolDefinition> definitions() {
+                return original.definitions();
+            }
+
+            public Result execute(ToolCall call, ModelProvider.Cancellation cancellation) throws Exception {
+                if (call.name().equals("propose_file_change")) {
+                    if (!tested.await(5, TimeUnit.SECONDS)) throw new AssertionError("expected concurrent test");
+                    Files.writeString(file, "final class App {}\n");
+                    return new Result(true, "已写入", List.of(), Evidence.APPLIED);
+                }
+                assertThat(call.name()).isEqualTo("propose_command");
+                versions.add(Files.readString(file));
+                tested.countDown();
+                return new Result(true, "ok", List.of(), Evidence.TEST_OK, new TestTarget(workspace(), "mvn test"));
+            }
+        };
+        var provider = model((request, cancel) -> {
+            if (child(request)) {
+                return request.step() == 1
+                        ? new ModelTurn("", List.of(new ToolCall("write", "propose_file_change", "{}")))
+                        : answer("已写入，等待验证");
+            }
+            return switch (request.step()) {
+                case 1 ->
+                    new ModelTurn(
+                            "",
+                            List.of(
+                                    delegate("worker", "general", "修改 App.java"),
+                                    new ToolCall("before", "propose_command", "{}")));
+                case 2 -> answer("测试全部通过，旧结果");
+                case 3 -> {
+                    assertThat(request.instructions()).contains("证据冲突");
+                    yield new ModelTurn("", List.of(new ToolCall("after", "propose_command", "{}")));
+                }
+                default -> answer("复测通过");
+            };
+        });
+        try (var engine = engine(provider, Duration.ofSeconds(60))) {
+            var run = settled(submit(engine, store.createSession("retest").id()).id());
+            assertThat(run.status()).as(run.detail()).isEqualTo(RunStatus.COMPLETED);
+            assertThat(run.output()).isEqualTo("复测通过");
+            assertThat(versions).containsExactly("class App {}\n", "final class App {}\n");
+        }
+    }
+
+    @Test
     void persistentWorkerRetainsOnlyScopedEvidenceAndItsPinnedModel() {
         var releases = new java.util.concurrent.atomic.AtomicInteger();
         var routes = new java.util.concurrent.atomic.AtomicInteger();

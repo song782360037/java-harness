@@ -19,10 +19,18 @@ public interface WorkspaceTools {
         TEST_OK,
         TEST_FAILED,
         COMMAND_OK,
-        COMMAND_FAILED
+        COMMAND_FAILED,
+        COMMAND_BLOCKED
     }
 
-    record Result(boolean success, String output, List<ModelImage> images, Evidence evidence) {
+    /** Host-only identity. Never copy a raw command or directory into model instructions. */
+    record TestTarget(String directory, String command) {}
+
+    record Result(boolean success, String output, List<ModelImage> images, Evidence evidence, TestTarget testTarget) {
+        public Result(boolean success, String output, List<ModelImage> images, Evidence evidence) {
+            this(success, output, images, evidence, null);
+        }
+
         public Result(boolean success, String output, List<ModelImage> images) {
             this(success, output, images, Evidence.NONE);
         }
@@ -34,6 +42,11 @@ public interface WorkspaceTools {
         public Result {
             output = output == null ? "" : output;
             images = images == null ? List.of() : List.copyOf(images);
+        }
+
+        /** Keep trusted execution metadata when decorating or redacting tool output. */
+        public Result withOutput(String content) {
+            return new Result(success, content, images, evidence, testTarget);
         }
     }
 

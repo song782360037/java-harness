@@ -241,6 +241,23 @@ class AutomationApiIntegrationTest {
         assertThat(execution.path("trigger").asText()).isEqualTo("MANUAL");
         String session = execution.path("sessionId").asText();
         String run = execution.path("runId").asText();
+        assertThat(sessions.run(run).interactive()).isFalse();
+        assertThat(post(
+                                "/sessions/" + session + "/follow-ups",
+                                Map.of(
+                                        "requestId",
+                                        UUID.randomUUID().toString(),
+                                        "runId",
+                                        run,
+                                        "prompt",
+                                        "追加",
+                                        "mode",
+                                        "QUEUE"))
+                        .statusCode())
+                .isEqualTo(409);
+        assertThat(post("/sessions/" + session + "/runs/" + run + "/verify", Map.of())
+                        .statusCode())
+                .isEqualTo(409);
         assertThat(sessions.snapshot(session).session().workspaceId()).isEqualTo(workspaceId);
         assertThat(sessions.snapshot(session).session().title()).startsWith("每日巡检 · ");
         await().atMost(Duration.ofSeconds(10))

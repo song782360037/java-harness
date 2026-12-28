@@ -16,4 +16,6 @@ public record FileChange(
         String status,
         String detail,
         Instant createdAt,
-        String decidedBy) {}
+        String decidedBy,
+        String proposedContent,
+        String blockStates) {}

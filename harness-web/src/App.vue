@@ -25,9 +25,10 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import AppSidebar from './AppSidebar.vue'
 import WorkspaceLandscape from './WorkspaceLandscape.vue'
 import ChatRunCard from './ChatRunCard.vue'
+import FollowUpList from './FollowUpList.vue'
 import PluginCommandPicker from './PluginCommandPicker.vue'
 import { externalCommandAlias } from './pluginCommands'
-import type { ExternalAgentCommand } from './api'
+import type { ExternalAgentCommand, FollowUp, FollowUpAction } from './api'
 import MentionPicker from './MentionPicker.vue'
 import ComposerAddMenu from './ComposerAddMenu.vue'
 import ComposerAttachments from './ComposerAttachments.vue'
@@ -143,6 +144,7 @@ async function onSessionRewound(result: SessionRewindResult) {
   }
   if (selectedId.value) {
     void loadSessionWorktree(selectedId.value)
+    void loadFollowUps()
     changeRevisions.value = { ...changeRevisions.value, rewind: (changeRevisions.value.rewind ?? 0) + 1 }
   }
 }
@@ -286,8 +288,8 @@ async function sessionDeleted(session: { id: string }) {
   }
   storageSet(`harness.pending.${session.id}`, null)
   saveDraft(session.id, '')
+  discardInputs(session.id)
   if (session.id !== selectedId.value) return
-  clearComposerInputs()
   const next = sessions.value[0]?.id
   if (next) { await selectSession(next); return }
   revision++
@@ -295,7 +297,8 @@ async function sessionDeleted(session: { id: string }) {
   clearTimeout(reconnectTimer); clearTimeout(watchdogTimer); clearTimeout(refreshTimer); refreshTimer = undefined
   refreshing = false; dirty = false; connected.value = false
   selectedId.value = ''; snapshot.value = null; pending.value = null
-  prompt.value = readDraft('')
+  followUps.value = []; followUpError.value = ''
+  switchDraft('')
   toolRevisions.value = {}; stepRevisions.value = {}; changeRevisions.value = {}; commandRevisions.value = {}; questionRevisions.value = {}; desktopApprovalRevisions.value = {}
   error.value = ''
   storageSet('harness.session', null)
@@ -311,8 +314,20 @@ const pluginCommandPicker = ref<InstanceType<typeof PluginCommandPicker>>()
 const mentionPicker = ref<InstanceType<typeof MentionPicker>>()
 const draggingFiles = ref(false)
 const dropBlocked = computed(() => optimizingPrompt.value || submitting.value || !!pending.value || loading.value || workspaceChanging.value)
-const draftAttachments = ref<DraftAttachment[]>([])
-const draftMentions = ref<FileEntry[]>([])
+interface DraftInputs { attachments: DraftAttachment[]; mentions: FileEntry[]; workspace: string }
+const inputCache = new Map<string, DraftInputs>()
+const inputs = ref<DraftInputs>(readInputs(''))
+const draftAttachments = computed({
+  get: () => inputs.value.attachments,
+  set: (value: DraftAttachment[]) => { inputs.value.attachments = value },
+})
+const draftMentions = computed({
+  get: () => inputs.value.mentions,
+  set: (value: FileEntry[]) => {
+    inputs.value.workspace = snapshot.value?.session.workspace || ''
+    inputs.value.mentions = value
+  },
+})
 const sentAttachments = ref<Attachment[]>([])
 let sentAttachmentsKey = ''
 const multiRoot = computed(() => (workspaces.value.find(value => value.id === snapshot.value?.session.workspaceId)?.directories.length || 0) > 1)
@@ -325,6 +340,37 @@ const sendReady = ref(false)
 // 本次发送的消息播放一次出场，历史消息不播放。
 const freshRunId = ref('')
 const attachmentsOf = (runId: string) => sentAttachments.value.filter(item => item.runId === runId)
+// 草稿只存附件元数据。刷新后从附件接口恢复缩略图，不持久化 blob URL。
+function readInputs(id: string): DraftInputs {
+  const cached = inputCache.get(id)
+  if (cached) return cached
+  const key = `harness.inputs.${id || 'home'}`
+  const saved = storageGet(key)
+  if (saved) {
+    try {
+      const data = JSON.parse(saved) as DraftInputs
+      if (!Array.isArray(data.mentions)) throw new Error()
+      data.attachments = data.attachments.map(item => ({
+        ...item, preview: item.id && isImage(item.mediaType) ? `/api/attachments/${encodeURIComponent(item.id)}/content` : '',
+        error: item.id || item.error ? item.error : '上传已中断，请重新添加',
+      }))
+      return data
+    } catch { storageSet(key, null) }
+  }
+  return { attachments: [], mentions: [], workspace: '' }
+}
+// 内存保留上传进度，按会话保存附件信息和对应工作区的引用。
+function saveInputs(id: string, draft: DraftInputs) {
+  inputCache.set(id, draft)
+  storageSet(`harness.inputs.${id || 'home'}`, draft.attachments.length || draft.mentions.length
+    ? JSON.stringify({ ...draft, attachments: draft.attachments.map(({ preview, ...rest }) => rest) }) : null)
+}
+// 删除会话时清理草稿；首次发送只转移归属，不释放还在使用的预览。
+function discardInputs(id: string, transfer = false) {
+  if (!transfer) for (const item of inputCache.get(id)?.attachments ?? []) if (item.preview) URL.revokeObjectURL(item.preview)
+  inputCache.delete(id)
+  storageSet(`harness.inputs.${id || 'home'}`, null)
+}
 // 选择、粘贴或拖入后立即上传，失败的附件保留错误提示，移除后才能发送。
 function addFiles(files: File[]) {
   for (const file of files) {
@@ -336,11 +382,17 @@ function addFiles(files: File[]) {
   }
 }
 async function uploadAttachment(key: string, file: File) {
+  const draft = inputs.value
+  const item = draft.attachments.find(value => value.key === key)!
   try {
     const saved = await upload<Attachment>('/attachments', file)
-    draftAttachments.value = draftAttachments.value.map(item => item.key === key ? { ...item, id: saved.id, name: saved.name, mediaType: saved.mediaType } : item)
+    Object.assign(item, { id: saved.id, name: saved.name, mediaType: saved.mediaType })
   } catch (cause) {
-    draftAttachments.value = draftAttachments.value.map(item => item.key === key ? { ...item, error: cause instanceof Error ? cause.message : '上传失败' } : item)
+    item.error = cause instanceof Error ? cause.message : '上传失败'
+  }
+  // 上传期间可能先选定工作区、再切换项目，认领时以草稿对象的最新归属为准。
+  if (draft !== inputs.value) {
+    for (const [owner, cached] of inputCache) if (cached === draft) saveInputs(owner, draft)
   }
 }
 function removeAttachment(key: string) {
@@ -348,7 +400,7 @@ function removeAttachment(key: string) {
   if (item?.preview) URL.revokeObjectURL(item.preview)
   draftAttachments.value = draftAttachments.value.filter(value => value.key !== key)
 }
-// 消息发出或切换会话后清空附件与引用。
+// 成功发送后清空对应草稿的附件与引用。
 function clearComposerInputs() {
   for (const item of draftAttachments.value) if (item.preview) URL.revokeObjectURL(item.preview)
   draftAttachments.value = []; draftMentions.value = []
@@ -528,7 +580,7 @@ function navigateSession(id: string) {
   showFlows.value = false
   showBots.value = false
   if (id === selectedId.value && snapshot.value && !loading.value) closeSettings()
-  else { clearComposerInputs(); void selectSession(id) }
+  else void selectSession(id)
 }
 const toolRevisions = ref<Record<string, number>>({})
 const stepRevisions = ref<Record<string, number>>({})
@@ -545,7 +597,7 @@ function timelineLoaded() {
 // 输入框用量圆环以最近一次带 token 预算的请求为准。
 const latestContext = computed(() => [...(snapshot.value?.runs ?? [])].reverse().find(run => !!run.context?.maxTokens)?.context ?? null)
 const snapshot = ref<Snapshot | null>(null)
-watch(() => [snapshot.value?.session.id || '', snapshot.value?.session.workspaceId || '', snapshot.value?.session.workspace || ''] as const, async ([sid, wid, ws]) => {
+watch([() => snapshot.value?.session.id, () => snapshot.value?.session.workspaceId, () => snapshot.value?.session.workspace], async ([sid, wid, ws]) => {
   const seq = ++templateLoadSeq
   if (!ws) { projectTemplates.value = []; return }
   const prefix = sid ? `/sessions/${sid}` : wid ? `/workspaces/${wid}` : ''
@@ -558,6 +610,7 @@ watch(() => [snapshot.value?.session.id || '', snapshot.value?.session.workspace
   }
 }, { immediate: true })
 const selectedId = ref('')
+let draftKey = ''
 const draftCache = new Map<string, string>()
 const prompt = ref(readDraft(''))
 const error = ref('')
@@ -565,7 +618,8 @@ const connected = ref(false)
 const loading = ref(false)
 const submitting = ref(false)
 const cancelling = ref(false)
-const pending = ref<Submission | null>(null)
+type PendingSubmission = Submission & { followUp?: Pick<FollowUp, 'mode' | 'runId'> }
+const pending = ref<PendingSubmission | null>(null)
 watch([activePage, showSettings, selectedId, dropBlocked], () => { draggingFiles.value = false })
 const timeline = ref<HTMLElement>()
 const awayFromLatest = ref(false)
@@ -577,7 +631,8 @@ watch(() => !!current.value, (active, wasActive) => {
 })
 watch(prompt, resizePrompt, { flush: 'post' })
 // 同步保存，避免会话切换后把上一条草稿写入新会话。
-watch(prompt, value => saveDraft(selectedId.value, value), { flush: 'sync' })
+watch(prompt, value => saveDraft(draftKey, value), { flush: 'sync' })
+watch(inputs, value => saveInputs(draftKey, value), { flush: 'sync', deep: true })
 // 在当前滚动容器内恢复跟读，不改变用户的自动跟随偏好。
 function trackTimeline() {
   const node = timeline.value
@@ -595,6 +650,7 @@ let reconnectDelay = 1500
 let lastStreamMessageAt = 0
 let revision = 0
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
+let refreshDue = 0
 let refreshing = false
 let dirty = false
 let profileRevision = 0
@@ -620,7 +676,22 @@ function saveDraft(id: string, value: string) {
   draftCache.set(id, value)
   storageSet(`harness.draft.${id || 'home'}`, value || null)
 }
-function setPending(value: Submission | null) {
+// 未保存的新会话按工作区隔离。仅首次绑定空工作区或创建正式会话时转移草稿。
+function switchDraft(key: string, transfer = false) {
+  if (key === draftKey) return
+  const previous = draftKey
+  draftKey = key
+  if (transfer) {
+    saveDraft(key, prompt.value)
+    saveInputs(key, inputs.value)
+    discardInputs(previous, true)
+    saveDraft(previous, '')
+  } else {
+    prompt.value = readDraft(key)
+    inputs.value = readInputs(key)
+  }
+}
+function setPending(value: PendingSubmission | null) {
   pending.value = value
   storageSet(`harness.pending.${selectedId.value}`, value ? JSON.stringify(value) : null)
 }
@@ -710,15 +781,19 @@ async function refresh(id: string, version: number) {
   trackTimeline()
   return value
 }
-function scheduleRefresh(id: string, version: number, delay = 200) {
+// 实时事件优先于兜底轮询，连续事件合并到最早一次刷新。
+function scheduleRefresh(id: string, version: number, delay = 100) {
   dirty = true
-  if (refreshTimer || refreshing) return
+  const due = Date.now() + delay
+  if (refreshing || (refreshTimer && refreshDue <= due)) return
+  clearTimeout(refreshTimer)
+  refreshDue = due
   refreshTimer = setTimeout(async () => {
     refreshTimer = undefined
     if (version !== revision) return
     refreshing = true
     dirty = false
-    let retryDelay = 200
+    let retryDelay = 100
     try { await refresh(id, version) }
     catch (cause) {
       // 会话已在别处（如另一个标签页）被删除：停止重连并按删除处理。
@@ -740,7 +815,7 @@ function armWatchdog(version: number, stream: EventSource) {
   clearTimeout(watchdogTimer)
   watchdogTimer = setTimeout(() => { if (version === revision && source === stream) restartStream() }, 15000)
 }
-function follow(id: string, version: number) {
+function follow(id: string, version: number, initial = false) {
   // 加载快照期间 resumeStream 可能已先建流，这里关闭它，保证始终只有一条连接。
   source?.close()
   const stream = new EventSource(`/api/sessions/${id}/events?after=${snapshot.value?.lastSeq ?? 0}`)
@@ -751,8 +826,10 @@ function follow(id: string, version: number) {
     reconnectDelay = 1500
     armWatchdog(version, stream)
     connected.value = true
+    if (!initial && snapshot.value?.runs.length) void loadFollowUps()
     void loadProfiles().catch(() => { /* Keep known profiles during temporary connection loss. */ })
-    scheduleRefresh(id, version)
+    if (!initial) scheduleRefresh(id, version)
+    else if (current.value) scheduleRefresh(id, version, 4000)
   }
   stream.onerror = () => {
     if (version !== revision || source !== stream) return
@@ -775,6 +852,23 @@ function follow(id: string, version: number) {
     if (version !== revision || source !== stream) return
     armWatchdog(version, stream)
     const event = JSON.parse(message.data) as RunEvent
+    if (event.sessionId !== id) return
+    const view = snapshot.value
+    if (event.type === 'TEXT' && view) {
+      if (event.seq <= view.lastSeq) return
+      // 只拼接连续且归属明确的正文。漏事件、未知任务或其他尚未同步的变化由快照补齐。
+      const run = view.runs.find(item => item.id === event.runId)
+        ?? view.subagents?.find(item => item.run.id === event.runId)?.run
+      if (run && isActive(run) && event.seq === view.lastSeq + 1 && typeof event.text === 'string') {
+        run.output += event.text
+        view.lastSeq = event.seq
+        if (preferences.value.autoScroll && !awayFromLatest.value) void nextTick(() => {
+          if (version === revision && !awayFromLatest.value) timeline.value?.scrollTo({ top: timeline.value.scrollHeight, behavior: 'instant' })
+        })
+        return
+      }
+    }
+    if (event.type === 'FOLLOW_UP') void loadFollowUps()
     if (event.type === 'TOOL' && event.runId) toolRevisions.value[event.runId] = event.seq
     // 子智能体的进展记在父运行上，使父运行时间线里的嵌套过程随之刷新。
     const parentRunId = event.runId && snapshot.value?.subagents?.find(value => value.run.id === event.runId)?.parentRunId
@@ -793,7 +887,11 @@ function follow(id: string, version: number) {
       void loadWorktrees()
       if (selectedId.value === id) void loadSessionWorktree(id)
     }
-    if (event.seq > (snapshot.value?.lastSeq ?? 0)) scheduleRefresh(id, version)
+    // 这些事件仅使相应操作卡片失效，卡片按 revision 自行加载。
+    if (view && event.seq === view.lastSeq + 1 && event.runId && view.runs.some(run => run.id === event.runId)
+        && ['REASONING', 'TOOL', 'COMMAND', 'PLUGIN', 'QUESTION', 'FILE_CHANGE', 'FOLLOW_UP'].includes(event.type)) {
+      view.lastSeq = event.seq
+    } else if (event.seq > (view?.lastSeq ?? 0)) scheduleRefresh(id, version)
   })
 }
 // Replace a stream that may have died without an error event (for example after a backend restart).
@@ -814,7 +912,7 @@ function resumeStream(event: Event) {
   if (event.type === 'online') reconnectDelay = 1500
   if (event.type === 'online' || Date.now() - lastStreamMessageAt > 15000) restartStream()
 }
-async function selectSession(id: string, keepSnapshot = false) {
+async function selectSession(id: string, keepSnapshot = false, draft = draftSession()) {
   freshRunId.value = ''
   sendReady.value = false
   awayFromLatest.value = false
@@ -830,7 +928,10 @@ async function selectSession(id: string, keepSnapshot = false) {
   refreshing = false
   dirty = false
   connected.value = false
+  const transferInputs = keepSnapshot && !selectedId.value
   selectedId.value = id
+  followUps.value = []; followUpError.value = ''; ordinarySession.value = true
+  switchDraft(id || (draft.workspaceId ? `workspace.${draft.workspaceId}` : ''), transferInputs)
   if (!keepSnapshot) { snapshot.value = null; launching.value = null }
   toolRevisions.value = {}
   stepRevisions.value = {}
@@ -840,17 +941,17 @@ async function selectSession(id: string, keepSnapshot = false) {
   desktopApprovalRevisions.value = {}
   error.value = ''
   loading.value = true
-  prompt.value = readDraft(id)
   pending.value = null
   try {
     const saved = storageGet(`harness.pending.${id}`)
-    if (saved) pending.value = JSON.parse(saved) as Submission
+    if (saved) pending.value = JSON.parse(saved) as PendingSubmission
   } catch { storageSet(`harness.pending.${id}`, null) }
   if (pending.value) { prompt.value = pending.value.prompt; draftMentions.value = pending.value.mentions ?? [] }
   storageSet('harness.session', id)
   if (!id) {
     storageSet('harness.session', null)
-    snapshot.value = { session: draftSession(), runs: [], lastSeq: 0, usage: null }
+    snapshot.value = { session: draft, runs: [], lastSeq: 0, usage: null }
+    if (draftMentions.value.length && inputs.value.workspace !== draft.workspace) draftMentions.value = []
     worktreeView.value = null
     approvalMode.value = 'MANUAL'
     loading.value = false
@@ -860,11 +961,13 @@ async function selectSession(id: string, keepSnapshot = false) {
     const loaded = await refresh(id, version)
     if (version === revision) {
       const session = loaded?.session
+      if (!pending.value && draftMentions.value.length && inputs.value.workspace !== session?.workspace) draftMentions.value = []
       selectedProfileId.value = pending.value?.modelProfileId || session?.modelProfileId || 'default'
       reasoningEffort.value = normalizeReasoningDepth(pending.value?.reasoningEffort ?? (loaded?.runs.length ? session?.reasoningEffort || '' : selectedProfile.value?.reasoningEffort || ''))
       approvalMode.value = pending.value?.approvalMode || session?.approvalMode || 'MANUAL'
       void loadSessionWorktree(id)
-      follow(id, version)
+      if (loaded?.runs.length) void loadFollowUps()
+      follow(id, version, true)
     }
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 404) await sessionDeleted({ id })
@@ -896,6 +999,10 @@ async function createSession() {
 }
 async function send() {
   if (optimizingPrompt.value || workspaceChanging.value) return
+  if (pending.value?.followUp || (current.value && !pending.value)) {
+    await submitFollowUp('STEER')
+    return
+  }
   if (selectedId.value) {
     const launch = !snapshot.value?.runs.length && canSubmit()
     if (launch) startLaunch()
@@ -911,8 +1018,8 @@ async function send() {
   submitting.value = true; error.value = ''
   try { ready = await addSession(draft.trim().slice(0, 40) || '新会话', snapshot.value?.session.workspaceId || '') }
   catch (cause) { error.value = cause instanceof Error ? cause.message : '创建会话失败' }
-  finally { prompt.value = draft; submitting.value = false }
-  if (ready) { saveDraft('', ''); await submit() }
+  finally { submitting.value = false }
+  if (ready) await submit()
   endLaunch()
 }
 function settingsSaved(value: ModelProfile) {
@@ -930,17 +1037,18 @@ async function profileDeleted(id: string) {
 async function workspaceSaved(session: Session) {
   const fromHome = !selectedId.value
   const creating = creatingWorkspace.value || !snapshot.value
-  const draft = prompt.value
   const profile = selectedProfileId.value
   const effort = reasoningEffort.value
   const approval = approvalMode.value
   closeSettings()
-  // 引用按目录序号和路径记录，换了工作区就不再适用。
-  draftMentions.value = []
   if (!session.id) {
-    if (selectedId.value) { clearComposerInputs(); await selectSession('') }
-    snapshot.value = { session, runs: [], lastSeq: 0, usage: null }
-    prompt.value = draft; selectedProfileId.value = profile; reasoningEffort.value = effort; approvalMode.value = approval
+    // 先输入再选择项目时，保留已填内容，但不覆盖该项目已有的草稿。
+    const target = `workspace.${session.workspaceId}`
+    const existing = readInputs(target)
+    const bindFirst = !draftKey && !!session.workspaceId && hasDraftContent.value
+      && !readDraft(target) && !existing.attachments.length && !existing.mentions.length
+    await selectSession('', bindFirst, session)
+    selectedProfileId.value = profile; reasoningEffort.value = effort; approvalMode.value = approval
     try { await loadWorkspaces() }
     catch (cause) { error.value = cause instanceof Error ? cause.message : '刷新工作区失败' }
     return
@@ -950,11 +1058,11 @@ async function workspaceSaved(session: Session) {
     await loadWorkspaces()
     sessions.value = await api<Session[]>('/sessions')
     if (creating) {
-      await selectSession(session.id)
-      prompt.value = draft; selectedProfileId.value = profile; reasoningEffort.value = effort; approvalMode.value = approval
-      if (fromHome) saveDraft('', '')
+      await selectSession(session.id, fromHome)
+      selectedProfileId.value = profile; reasoningEffort.value = effort; approvalMode.value = approval
     }
     else if (selectedId.value === session.id) {
+      draftMentions.value = []
       await refresh(session.id, revision)
       void loadSessionWorktree(session.id)
     }
@@ -1049,9 +1157,7 @@ async function createWorkspaceSession(workspaceId: string) {
   showAutomations.value = false; showMemories.value = false; showFlows.value = false; showBots.value = false
   closeSettings()
   if (selectedId.value || !snapshot.value || snapshot.value.session.workspaceId !== workspaceId) {
-    clearComposerInputs()
-    await selectSession('')
-    snapshot.value = { session: draftSession(workspaces.value.find(value => value.id === workspaceId)), runs: [], lastSeq: 0, usage: null }
+    await selectSession('', false, draftSession(workspaces.value.find(value => value.id === workspaceId)))
   }
   error.value = ''
   if (isMobile.value) sidebarCollapsed.value = true
@@ -1086,6 +1192,141 @@ const externalDraftProblem = computed<{ text: string; action?: 'agents' | 'works
   return null
 })
 const canUseDraftRoute = computed(() => externalDraft.value ? !externalDraftProblem.value : !!model.value?.configured)
+const followUps = ref<FollowUp[]>([])
+const followUpError = ref('')
+const ordinarySession = ref(true)
+let followUpVersion = 0
+const queuedMessages = computed(() => followUps.value.filter(item => item.status !== 'DELIVERED'))
+const delivered = computed(() => {
+  const result = new Map<string, FollowUp[]>()
+  for (const item of followUps.value) {
+    if (item.mode !== 'STEER' || item.status !== 'DELIVERED') continue
+    if (!result.has(item.runId)) result.set(item.runId, [])
+    result.get(item.runId)!.push(item)
+  }
+  return result
+})
+const verifiedRuns = computed(() => new Set(snapshot.value?.runs.map(run => run.verificationOf).filter(Boolean)))
+const followUpProblem = computed(() => {
+  const run = current.value
+  if (!run || pending.value || !hasDraftContent.value) return ''
+  if (run.status === 'CANCELLING' || cancelling.value) return '正在停止，草稿已保留'
+  if (!ordinarySession.value || run.interactive === false || run.scenario !== 'NORMAL' || run.provider === 'external-acp' || run.recoveryOf || externalDraft.value)
+    return '请在任务结束后发送，草稿已保留'
+  if (draftAttachments.value.length || draftMentions.value.length) return '运行中只能发送文字，附件和引用已保留在草稿中'
+  return prompt.value.length > 4000 ? '补充和排队消息最多 4000 字' : ''
+})
+
+// 刷新及 SSE 重放时按 requestId 认领已提交的消息，防止超时重试后重复发送。
+function acceptFollowUps(items: FollowUp[]) {
+  followUps.value = items
+  followUpError.value = ''
+  if (pending.value?.followUp && items.some(item => item.requestId === pending.value?.requestId)) {
+    setPending(null)
+    prompt.value = ''
+  }
+}
+// 后返回的旧请求不能覆盖其他会话或刚编辑过的队列。
+async function loadFollowUps() {
+  if (!selectedId.value) return
+  const version = revision
+  const seq = ++followUpVersion
+  try {
+    const items = await api<FollowUp[]>(`/sessions/${selectedId.value}/follow-ups`)
+    if (version === revision && seq === followUpVersion) acceptFollowUps(items)
+  } catch (cause) {
+    if (version !== revision || seq !== followUpVersion) return
+    // 从通知进入的 Bot / 流水线会话没有普通对话队列。
+    if (cause instanceof ApiError && cause.status === 409) {
+      ordinarySession.value = false
+      followUpError.value = ''
+    } else followUpError.value = '无法同步待发送消息'
+  }
+}
+// 只提交给用户看到的当前任务；若它此时已经结束，由服务端拒绝或暂停。
+async function submitFollowUp(mode: FollowUp['mode']) {
+  if (submitting.value || loading.value || optimizingPrompt.value || workspaceChanging.value) return
+  if (pending.value && !pending.value.followUp) return
+  if (!pending.value && (!current.value || !prompt.value.trim() || followUpProblem.value)) return
+  const id = selectedId.value
+  const version = revision
+  const request = pending.value ?? { requestId: crypto.randomUUID(), prompt: prompt.value,
+    scenario: 'NORMAL', followUp: { mode, runId: current.value!.id } }
+  const seq = ++followUpVersion
+  setPending(request)
+  submitting.value = true
+  error.value = ''
+  try {
+    const items = await api<FollowUp[]>(`/sessions/${id}/follow-ups`, {
+      requestId: request.requestId, prompt: request.prompt, ...request.followUp,
+    })
+    if (version !== revision) return
+    if (seq === followUpVersion) acceptFollowUps(items)
+    else void loadFollowUps()
+    setPending(null)
+    prompt.value = ''
+  } catch (cause) {
+    if (version !== revision || !pending.value) return
+    if (cause instanceof ApiError && cause.status < 500) setPending(null)
+    error.value = cause instanceof Error ? cause.message : '消息发送失败'
+    void loadFollowUps()
+    scheduleRefresh(id, version)
+  } finally {
+    submitting.value = false
+    if (version === revision) void nextTick(() => promptInput.value?.focus())
+  }
+}
+// 队列由服务端串行调度，暂停后必须由用户手动发送。
+async function changeFollowUp(item: FollowUp, action: FollowUpAction, text?: string) {
+  if (submitting.value || pending.value || (action === 'SEND' && current.value)) return
+  const id = selectedId.value
+  const version = revision
+  const seq = ++followUpVersion
+  submitting.value = true
+  error.value = ''
+  try {
+    const items = await api<FollowUp[]>(`/sessions/${id}/follow-ups/${item.requestId}`,
+      { action, revision: item.revision, prompt: text })
+    if (version !== revision) return
+    if (seq === followUpVersion) acceptFollowUps(items)
+    else void loadFollowUps()
+    if (action === 'SEND') scheduleRefresh(id, version, 0)
+  } catch (cause) {
+    if (version !== revision) return
+    error.value = cause instanceof Error ? cause.message : '修改待发送消息失败'
+    void loadFollowUps()
+  } finally { submitting.value = false }
+}
+// 行内意见追加到当前草稿，由用户确认后再发。
+function addComment(text: string) {
+  if (dropBlocked.value) return
+  prompt.value = [prompt.value, text].filter(Boolean).join('\n\n')
+  void nextTick(() => promptInput.value?.focus())
+}
+// 独立续验或只读恢复不消耗当前草稿；不确定的恢复提交重用原 requestId。
+async function continueRun(runId: string, action: 'resume' | 'verify') {
+  if (!selectedId.value || current.value || pending.value || submitting.value || loading.value || workspaceChanging.value) return
+  const id = selectedId.value
+  const version = revision
+  const key = `harness.resume.${runId}`
+  const requestId = storageGet(key) || crypto.randomUUID()
+  if (action === 'resume') storageSet(key, requestId)
+  submitting.value = true
+  error.value = ''
+  try {
+    const created = await api<Run>(`/sessions/${id}/runs/${runId}/${action}`, action === 'resume' ? { requestId } : {})
+    if (version !== revision) return
+    freshRunId.value = created.id
+    await refresh(id, version)
+    storageSet(key, null)
+    if (version === revision) goToLatest()
+  } catch (cause) {
+    if (version !== revision) return
+    if (cause instanceof ApiError && cause.status < 500) storageSet(key, null)
+    error.value = cause instanceof Error ? cause.message : '继续任务失败'
+    scheduleRefresh(id, version)
+  } finally { submitting.value = false }
+}
 /** Refresh the visible alias catalog after extension settings close. */
 async function loadExternalAgents() {
   try { externalAgents.value = await api('/external-agents/commands') } catch { /* ordinary chat remains available */ }
@@ -1190,6 +1431,7 @@ onMounted(() => {
   window.addEventListener('online', resumeStream)
 })
 onUnmounted(() => {
+  for (const draft of inputCache.values()) for (const item of draft.attachments) if (item.preview) URL.revokeObjectURL(item.preview)
   disconnectTaskActivity()
   disconnectDesktopControl()
   disconnectEmbeddedBrowser()
@@ -1324,7 +1566,11 @@ onUnmounted(() => {
           :attachments="attachmentsOf(run.id)"
           :subagents="snapshot?.subagents?.filter(value => value.parentRunId === run.id)"
           :profiles="profiles"
-          :connected="connected"
+          :connected="!isActive(run) || connected"
+          :comments-disabled="dropBlocked || snapshot?.session.workspace !== run.workspace"
+          :verified="!ordinarySession || verifiedRuns.has(run.id)"
+          :ordinary="ordinarySession"
+          :supplements="delivered.get(run.id)"
           :session-workspace="snapshot?.session.workspace || ''"
           :session-locked="!!current || submitting || !!pending"
           :forking="forkingRunId === run.id"
@@ -1338,12 +1584,17 @@ onUnmounted(() => {
           @timeline-loaded="timelineLoaded"
           @fork="forkAtRun"
           @rewind="rewindingRun = $event"
+          @resume="continueRun($event, 'resume')"
+          @verify="continueRun($event, 'verify')"
+          @comment="addComment"
         />
       </div>
       <div class="composer-dock">
         <Transition name="ui-pill">
           <button v-if="awayFromLatest && snapshot?.runs.length" type="button" class="latest-message" :class="{ 'is-live': !!current }" @click="goToLatest"><UiIcon name="down" :size="14" />{{ current ? '正在生成，回到最新' : '回到最新' }}</button>
         </Transition>
+        <FollowUpList v-if="queuedMessages.length" :key="selectedId" :items="queuedMessages" :busy="submitting || !!pending || loading" :active="!!current" @change="changeFollowUp" />
+        <p v-if="followUpError" class="pending-note" role="alert">{{ followUpError }} <button type="button" @click="loadFollowUps">重试</button></p>
         <form class="composer" @submit.prevent="send" @dragover="onComposerDragover" @dragleave="onComposerDragleave" @drop="onComposerDrop">
           <Transition name="ui-fade">
             <div v-if="draggingFiles" class="composer-drop" role="status"><UiIcon name="paperclip" :size="22" />松开以添加附件</div>
@@ -1357,12 +1608,18 @@ onUnmounted(() => {
             <div v-if="optimizingPrompt" class="prompt-optimization-status" role="status"><span class="loading-indicator" aria-hidden="true"></span><span>正在优化提示词…</span><button type="button" class="prompt-optimization-cancel" @click="promptOptimizer?.cancel()">取消</button></div>
           </div>
           <p v-if="optimizationError" id="prompt-optimization-error" class="prompt-optimization-error" role="alert">{{ optimizationError }}</p>
+          <div v-if="followUpProblem" class="pending-note" role="status">{{ followUpProblem }}</div>
           <div v-if="pending" v-show="!submitting" class="pending-note">上次提交结果待确认，重试不会重复创建任务。<template v-if="pending.attachmentIds?.length || pending.mentions?.length">重试将带上 {{ pending.attachmentIds?.length || 0 }} 个附件、{{ pending.mentions?.length || 0 }} 个引用。</template></div>
           <div class="composer-actions">
             <ComposerAddMenu :disabled="optimizingPrompt || submitting || !!pending || loading || workspaceChanging" :workspace="!!snapshot?.session.workspace" @files="addFiles" @mention="startMention" @command="startCommand" />
             <ComposerSelectors :profiles="profiles" :model-id="selectedProfileId" :effort="reasoningEffort" :workspace-id="snapshot?.session.workspaceId || ''" :workspaces="workspaces" :disabled="submitting || !!pending || loading || workspaceChanging" :workspace-disabled="!!current || !!worktreeView?.enabled" :workspace-only="externalComposer" :approval-mode="approvalMode" @model="chooseProfile" @effort="reasoningEffort = $event" @approval="approvalMode = $event" @settings="openSettings('models')" @workspace="chooseWorkspace" @browse="browseWorkspace()" @edit="browseWorkspace(workspaces.find(value => value.id === snapshot?.session.workspaceId))" />
             <TokenUsageRing v-if="!externalComposer" :usage="snapshot?.usage" :estimated="latestContext?.tokens ?? 0" :max-tokens="latestContext?.maxTokens ?? 0" />
             <PromptOptimizer ref="promptOptimizer" v-if="!externalComposer" :text="prompt" :session-id="snapshot?.session.id || ''" :workspace="snapshot?.session.workspace || ''" :workspace-id="snapshot?.session.workspaceId || ''" :model-profile-id="selectedProfileId" :reasoning-effort="reasoningEffort" :mentions="draftMentions" :attachment-ids="draftAttachments.map(item => item.id)" :disabled="!model?.configured || !!current || submitting || !!pending || loading || workspaceChanging || attachmentsBlocked || showSettings || showAutomations || showMemories || showFlows || showBots" @busy="optimizingPrompt = $event" @error="optimizationError = $event" @apply="prompt = $event; nextTick(() => promptInput?.focus())" />
+            <template v-if="current && !pending && hasDraftContent && !followUpProblem">
+              <button type="button" class="composer-chip" :disabled="dropBlocked" title="本轮结束后按顺序发送" @click="submitFollowUp('QUEUE')">排到下一轮</button>
+              <button type="submit" class="composer-chip primary" :disabled="dropBlocked" :title="sendShortcutHint">补充本轮</button>
+            </template>
+            <button v-if="current && pending && !submitting" type="submit" class="composer-chip" :disabled="loading">重试提交</button>
             <button v-if="current" type="button" class="send-button stop-button" :disabled="cancelling || current.status === 'CANCELLING'" :aria-label="current.status === 'CANCELLING' ? '正在停止' : '停止任务'" title="停止任务" @click="cancel"><UiIcon name="stop" :size="15" /></button>
             <button v-else type="submit" class="send-button" :class="{ 'is-ready': sendReady }" :disabled="optimizingPrompt || loading || submitting || workspaceChanging || (!pending && (!canUseDraftRoute || !hasDraftContent || attachmentsBlocked || (!!selectedId && !snapshot)))" :aria-label="pending && !submitting ? '重试提交' : '发送消息'" :title="pending && !submitting ? '重试提交' : sendShortcutHint"><UiIcon :name="pending && !submitting ? 'refresh' : 'arrow'" :size="18" /></button>
           </div>
@@ -1370,7 +1627,7 @@ onUnmounted(() => {
         <div class="composer-caption">
           <p v-if="!pending && externalDraftProblem" class="configuration-hint"><span>{{ externalDraftProblem.text }}</span><button v-if="externalDraftProblem.action === 'agents'" type="button" @click="openSettings('agents')">前往配置 <UiIcon name="chevron" :size="12" /></button><button v-else-if="externalDraftProblem.action === 'workspace'" type="button" @click="browseWorkspace()">新建工作区 <UiIcon name="chevron" :size="12" /></button></p>
           <p v-else-if="!pending && !externalComposer && !model?.configured && !loading" class="configuration-hint"><span>连接一个模型，即可开始对话</span><button type="button" @click="openSettings('models')">配置模型 <UiIcon name="chevron" :size="12" /></button></p>
-          <span class="composer-shortcut-hint">{{ sendShortcutHint }}</span>
+          <span v-if="!followUpProblem" class="composer-shortcut-hint">{{ current ? sendShortcutHint.replace('发送', '补充本轮') : sendShortcutHint }}</span>
         </div>
         <div v-if="!snapshot?.runs.length && !loading && !launching && !prompt" class="suggestion-list"><button v-for="item in suggestions" :key="item.title" :disabled="optimizingPrompt || submitting || !!pending" @click="useSuggestion(item.prompt)"><UiIcon :name="item.icon" :size="18" /><span><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><UiIcon class="suggestion-arrow" name="chevron" :size="13" /></button></div>
       </div>
@@ -1459,6 +1716,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.composer-actions > .composer-chip { flex-shrink: 0; width: auto; }
+.composer-actions > .composer-chip.primary { color: var(--on-accent); background: var(--accent); }
+.composer-actions > .composer-chip.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .header-explorer-button.active {
   background: var(--accent-soft);
   color: var(--accent);

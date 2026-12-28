@@ -47,6 +47,7 @@ public final class DefaultAgentEngine implements AgentEngine {
     // Session id to the nanoTime until which compaction is skipped; guarded by this.
     private final Map<String, Long> compactionBackoff = new HashMap<>();
     private final AgentLoopRunner loopRunner;
+    private final java.util.function.Consumer<Run> afterCompletion;
     private boolean closed;
 
     static final class Task {
@@ -121,6 +122,17 @@ public final class DefaultAgentEngine implements AgentEngine {
             RunConfigurationSource configurations,
             LongTermMemory memories,
             List<ToolInterceptor> interceptors) {
+        this(store, configurations, memories, interceptors, run -> {});
+    }
+
+    /** Dispatch follow-ups only after the previous run released its resources and session slot. */
+    public DefaultAgentEngine(
+            SessionStore store,
+            RunConfigurationSource configurations,
+            LongTermMemory memories,
+            List<ToolInterceptor> interceptors,
+            java.util.function.Consumer<Run> afterCompletion) {
+        this.afterCompletion = afterCompletion;
         this.store = store;
         this.configurations = configurations;
         this.memories = memories;
@@ -486,6 +498,15 @@ public final class DefaultAgentEngine implements AgentEngine {
                 } catch (RuntimeException error) {
                     System.getLogger(getClass().getName())
                             .log(System.Logger.Level.WARNING, "Settled notification failed for " + run.id(), error);
+                }
+            }
+            if (outcome != null && failure == null && task.stopReason == null) {
+                try {
+                    Run completed = store.run(run.id());
+                    if (completed.status() == RunStatus.COMPLETED) afterCompletion.accept(completed);
+                } catch (RuntimeException error) {
+                    System.getLogger(getClass().getName())
+                            .log(System.Logger.Level.WARNING, "Follow-up dispatch failed for " + run.id(), error);
                 }
             }
             if (!(extension instanceof TaskCheckpoint)

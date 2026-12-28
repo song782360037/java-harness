@@ -60,7 +60,10 @@ public final class JdbcSessionStore implements SessionStore {
             decode(rs.getString("context_summary"), ContextSummary.class),
             rs.getString("workspace"),
             rs.getString("model_profile_id"),
-            rs.getString("reasoning_effort"));
+            rs.getString("reasoning_effort"),
+            rs.getString("recovery_of"),
+            rs.getString("verification_of"),
+            rs.getBoolean("interactive"));
     // Children of one batch can share a timestamp; their QUEUED events keep the creation order.
     private static final String BY_QUEUED = """
             ORDER BY (SELECT e.seq FROM harness_event e
@@ -339,7 +342,13 @@ public final class JdbcSessionStore implements SessionStore {
     }
 
     @Override
-    public synchronized Run startSubagent(String parentRunId, String parentCallId, String agent, String prompt, ModelInfo model, ModelSelection selection) {
+    public synchronized Run startSubagent(
+            String parentRunId,
+            String parentCallId,
+            String agent,
+            String prompt,
+            ModelInfo model,
+            ModelSelection selection) {
         return tx.execute(status -> {
             Run parent = run(parentRunId);
             if (parent.status() != RunStatus.RUNNING) throw new HarnessException("CONFLICT", "任务已停止");
@@ -353,8 +362,15 @@ public final class JdbcSessionStore implements SessionStore {
                         workspace,model_profile_id,reasoning_effort,requested_selection,plugin_snapshot,id,?,?,approval_mode
                     FROM harness_run WHERE id=?
                     """, id, UUID.randomUUID().toString(), prompt, now(), parentCallId, agent, parentRunId);
-            if (model != null) jdbc.update("UPDATE harness_run SET provider=?,model=?,model_profile_id=?,reasoning_effort=?,requested_selection=? WHERE id=?",
-                    model.provider(), model.model(), selection.profileId(), selection.reasoningEffort(), encode(selection), id);
+            if (model != null)
+                jdbc.update(
+                        "UPDATE harness_run SET provider=?,model=?,model_profile_id=?,reasoning_effort=?,requested_selection=? WHERE id=?",
+                        model.provider(),
+                        model.model(),
+                        selection.profileId(),
+                        selection.reasoningEffort(),
+                        encode(selection),
+                        id);
             appendEvent(parent.sessionId(), id, "STATE", RunStatus.QUEUED, "");
             return transition(id, RunStatus.RUNNING, "");
         });
@@ -381,6 +397,44 @@ public final class JdbcSessionStore implements SessionStore {
     @Override
     public synchronized void saveModelRequest(ModelRequest request) {
         records.saveModelRequest(request, this::run, this::appendEvent);
+    }
+
+    @Override
+    public synchronized String effectivePrompt(Run run) {
+        return records.effectivePrompt(run);
+    }
+
+    @Override
+    public synchronized List<Steering> pendingSteering(String runId) {
+        return jdbc.query(
+                "SELECT request_id, prompt FROM harness_follow_up WHERE run_id=? AND kind='STEER' AND state='PENDING' ORDER BY position_no",
+                (rs, row) -> new Steering(rs.getString(1), rs.getString(2)),
+                runId);
+    }
+
+    @Override
+    public synchronized void saveModelRequest(ModelRequest request, List<Steering> steering) {
+        if (steering.isEmpty()) {
+            saveModelRequest(request);
+            return;
+        }
+        tx.executeWithoutResult(status -> {
+            for (Steering item : steering) {
+                int count = jdbc.update(
+                        "UPDATE harness_follow_up SET state='DELIVERED',revision=revision+1 WHERE run_id=? AND request_id=? AND kind='STEER' AND state='PENDING' AND prompt=?",
+                        request.runId(),
+                        item.requestId(),
+                        item.prompt());
+                if (count != 1) throw new HarnessException("CONFLICT", "补充要求已变更");
+            }
+            saveModelRequest(request);
+            followUpsUpdated(request.runId());
+        });
+    }
+
+    @Override
+    public synchronized void followUpsUpdated(String runId) {
+        tx.executeWithoutResult(status -> appendEvent(run(runId).sessionId(), runId, "FOLLOW_UP", null, ""));
     }
 
     @Override
@@ -594,18 +648,41 @@ public final class JdbcSessionStore implements SessionStore {
             String extensions,
             ApprovalMode approvalMode,
             RunInput input) {
-        return submit(sessionId, requestId, prompt, scenario, model, requested, selected, extensions, approvalMode, input, new Origin("", null));
+        return submit(
+                sessionId,
+                requestId,
+                prompt,
+                scenario,
+                model,
+                requested,
+                selected,
+                extensions,
+                approvalMode,
+                input,
+                new Origin("", null));
     }
 
     @Override
     public synchronized Origin origin(String runId) {
-        return jdbc.queryForObject("SELECT service_fingerprint,recovery_of FROM harness_run WHERE id=?",
-                (row, index) -> new Origin(row.getString(1), row.getString(2)), runId);
+        return jdbc.queryForObject(
+                "SELECT service_fingerprint,recovery_of FROM harness_run WHERE id=?",
+                (row, index) -> new Origin(row.getString(1), row.getString(2)),
+                runId);
     }
 
     @Override
-    public synchronized Submission submit(String sessionId, String requestId, String prompt, String scenario, ModelInfo model,
-            ModelSelection requested, ModelSelection selected, String extensions, ApprovalMode approvalMode, RunInput input, Origin origin) {
+    public synchronized Submission submit(
+            String sessionId,
+            String requestId,
+            String prompt,
+            String scenario,
+            ModelInfo model,
+            ModelSelection requested,
+            ModelSelection selected,
+            String extensions,
+            ApprovalMode approvalMode,
+            RunInput input,
+            Origin origin) {
         var retry = retry(sessionId, requestId, prompt, scenario, requested, input.identity());
         if (retry != null) return retry;
         return tx.execute(status -> {
@@ -621,6 +698,26 @@ public final class JdbcSessionStore implements SessionStore {
             if (active != null) throw new HarnessException("BUSY", "此会话已有正在执行的任务");
             String id = UUID.randomUUID().toString();
             String mode = approvalMode == null ? session(sessionId).approvalMode() : approvalMode.name();
+            boolean queued = input.identity().startsWith("follow-up:");
+            boolean verification = input.identity().startsWith("verify:");
+            String sourceId = null;
+            if (queued || verification) {
+                sourceId = input.identity().substring(input.identity().indexOf(':') + 1);
+                Run source = run(sourceId);
+                if (!source.interactive()
+                        || !sessionId.equals(source.sessionId())
+                        || !source.workspace().equals(session(sessionId).workspace())
+                        || !source.provider().equals(model.provider())
+                        || !source.model().equals(model.model())
+                        || !source.modelProfileId().equals(selected.profileId())
+                        || !source.reasoningEffort().equals(selected.reasoningEffort())
+                        || origin(sourceId).serviceFingerprint() == null
+                        || !origin(sourceId).serviceFingerprint().equals(origin.serviceFingerprint())
+                        || !mode.equals(jdbc.queryForObject(
+                                "SELECT approval_mode FROM harness_run WHERE id=?", String.class, sourceId))) {
+                    throw new HarnessException("CONFLICT", "原工作区、模型服务或权限已变化，请检查后重新发送");
+                }
+            }
             jdbc.update(
                     """
                     INSERT INTO harness_run(id,session_id,request_id,prompt,scenario,status,output,detail,created_at,provider,model,workspace,model_profile_id,reasoning_effort,requested_selection,plugin_snapshot,approval_mode,memory_workspace_id)
@@ -641,8 +738,29 @@ public final class JdbcSessionStore implements SessionStore {
                     extensions,
                     mode,
                     session(sessionId).workspaceId());
-            jdbc.update("UPDATE harness_run SET input_identity=?, service_fingerprint=?, recovery_of=? WHERE id=?",
-                    input.identity(), origin.serviceFingerprint(), origin.recoveryOf(), id);
+            jdbc.update(
+                    "UPDATE harness_run SET interactive=?, input_identity=?, service_fingerprint=?, recovery_of=? WHERE id=?",
+                    input.interactive(),
+                    input.identity(),
+                    origin.serviceFingerprint(),
+                    origin.recoveryOf(),
+                    id);
+            if (verification) jdbc.update("UPDATE harness_run SET verification_of=? WHERE id=?", sourceId, id);
+            if (queued) {
+                // The queue advances in the same commit as its new run, never on an HTTP acknowledgement.
+                int updated = jdbc.update(
+                        "UPDATE harness_follow_up SET state='SENT',revision=revision+1 WHERE session_id=? AND request_id=? AND run_id=? AND prompt=? AND state IN ('PAUSED','PENDING')",
+                        sessionId,
+                        requestId,
+                        sourceId,
+                        prompt);
+                if (updated != 1) throw new HarnessException("CONFLICT", "队列已变更，请刷新");
+                jdbc.update(
+                        "UPDATE harness_follow_up SET wait_for=? WHERE session_id=? AND state='PENDING' AND kind='QUEUE'",
+                        id,
+                        sessionId);
+                followUpsUpdated(sourceId);
+            }
             for (int index = 0; index < input.attachmentIds().size(); index++) {
                 String attachment = input.attachmentIds().get(index);
                 int bound = jdbc.update(
@@ -721,6 +839,14 @@ public final class JdbcSessionStore implements SessionStore {
                         "UPDATE harness_session SET active_run_id=NULL WHERE id=? AND active_run_id=?",
                         run.sessionId(),
                         runId);
+            }
+            if (!next.active()) {
+                // Never execute a late correction as an independent job without explicit consent.
+                int paused = jdbc.update(
+                        "UPDATE harness_follow_up SET state='PAUSED',revision=revision+1 WHERE wait_for=? AND state='PENDING' AND (kind='STEER' OR ?)",
+                        runId,
+                        next != RunStatus.COMPLETED);
+                if (paused > 0) followUpsUpdated(runId);
             }
             appendEvent(run.sessionId(), runId, "STATE", next, detail);
             return run(runId);
@@ -802,6 +928,7 @@ public final class JdbcSessionStore implements SessionStore {
             for (Run run : interrupted) {
                 transition(run.id(), RunStatus.INTERRUPTED, "服务已重启，任务中断；不会自动重跑");
             }
+            jdbc.update("UPDATE harness_follow_up SET state='PAUSED',revision=revision+1 WHERE state='PENDING'");
         });
     }
 }

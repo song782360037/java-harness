@@ -1,4 +1,4 @@
-.file-changes { margin: 22px 0; }
+.file-changes { margin: 22px 0; container-type: inline-size; }
 .file-changes > h3 { display: flex; gap: 8px; align-items: center; font-size: var(--font-caption); font-weight: 600; }
 .file-changes > h3 > span { color: var(--muted); font-weight: 400; }
 .file-change-card { margin: 12px 0; border: 0.5px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); box-shadow: var(--card-shadow); }
@@ -43,3 +43,17 @@
 .file-change-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 14px; border-top: 0.5px solid var(--border); background: var(--subtle); }
 .file-change-actions > span { flex: 1; min-width: 130px; color: var(--muted); font-size: var(--font-caption); }
 .file-change-actions > button { padding: 6px 10px; font-size: var(--font-caption); }
+.file-review-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.file-review-actions > button { font-size: var(--font-caption); }
+.diff-block { display: inline-flex; align-items: center; gap: 8px; font-style: normal; color: var(--text); cursor: pointer; }
+.diff-block input { margin: 0; accent-color: var(--accent); }
+.diff-table .diff-comment-action { width: 24px; padding: 0; vertical-align: middle; }
+.diff-comment-action button { display: grid; place-items: center; color: var(--muted); background: transparent; padding: 0; width: 24px; min-height: 24px; border: none; }
+.diff-table tr:hover .diff-comment-action button, .diff-comment-action button:focus-visible { color: var(--accent); background: var(--surface); }
+.diff-comment > td > div { display: flex; gap: 8px; align-items: flex-start; padding: 8px 4px; max-width: min(560px, 75vw); }
+.diff-comment textarea { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px; resize: vertical; min-width: 0; flex: 1; color: var(--text); background: var(--surface); font-size: var(--font-caption); }
+@container (max-width: 480px) {
+  .file-change-actions > span { flex-basis: 100%; }
+  .file-change-heading { flex-wrap: wrap; }
+  .file-change-toggle { flex-basis: 100%; }
+}

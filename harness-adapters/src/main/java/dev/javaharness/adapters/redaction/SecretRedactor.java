@@ -32,9 +32,7 @@ public final class SecretRedactor implements ToolInterceptor {
     @Override
     public WorkspaceTools.Result after(String runId, ToolCall call, WorkspaceTools.Result result) {
         String redacted = redact(result.output());
-        return redacted.equals(result.output())
-                ? result
-                : new WorkspaceTools.Result(result.success(), redacted + NOTICE, result.images(), result.evidence());
+        return redacted.equals(result.output()) ? result : result.withOutput(redacted + NOTICE);
     }
 
     public static String redact(String text) {

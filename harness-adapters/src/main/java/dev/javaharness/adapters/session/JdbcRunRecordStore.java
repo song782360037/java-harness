@@ -73,6 +73,17 @@ final class JdbcRunRecordStore {
                 """, runMapper, current.sessionId(), current.id());
     }
 
+    /** Only the exact guidance saved with the run can extend the original user message. */
+    String effectivePrompt(Run run) {
+        var prompt = new StringBuilder(run.prompt());
+        jdbc.query(
+                "SELECT request_id,prompt FROM harness_follow_up WHERE run_id=? AND state='DELIVERED' ORDER BY position_no",
+                (org.springframework.jdbc.core.RowCallbackHandler)
+                        rs -> prompt.append(new SessionStore.Steering(rs.getString(1), rs.getString(2)).suffix()),
+                run.id());
+        return prompt.toString();
+    }
+
     /** 首个请求的用户消息须为原始提问，或 Bot 上下文/召回记忆/附带内容块加原始提问。 */
     private static boolean prompted(String content, String prompt) {
         return content.equals(prompt)
@@ -125,7 +136,7 @@ final class JdbcRunRecordStore {
                     || !run.scenario().equals(request.scenario())
                     || !run.workspace().equals(request.workspace())
                     || (request.step() == 1
-                            && !prompted(request.messages().getLast().content(), run.prompt()))) {
+                            && !prompted(request.messages().getLast().content(), effectivePrompt(run)))) {
                 throw new HarnessException("CONFLICT", "请求快照与当前任务不匹配");
             }
             if (request.step() == 1) {
@@ -213,7 +224,7 @@ final class JdbcRunRecordStore {
 
     void saveCompletedConversation(Run current, List<ModelMessage> messages) {
         if (current.status() != RunStatus.RUNNING
-                || !attached(messages.getFirst().content(), current.prompt())) {
+                || !attached(messages.getFirst().content(), effectivePrompt(current))) {
             throw new HarnessException("CONFLICT", "完成记录与任务不匹配");
         }
         var sanitized = messages.stream()

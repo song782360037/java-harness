@@ -98,11 +98,7 @@ public final class MultiWorkspaceTools implements WorkspaceTools {
         }
         Result result = tools.get(index)
                 .execute(runId, new ToolCall(call.id(), call.name(), json.writeValueAsString(args)), cancellation);
-        return new Result(
-                result.success(),
-                "目录 @" + (index + 1) + "："
-                        + WorkspaceRoots.directories(workspace).get(index) + "\n" + result.output(),
-                result.images(),
-                result.evidence());
+        return result.withOutput("目录 @" + (index + 1) + "："
+                + WorkspaceRoots.directories(workspace).get(index) + "\n" + result.output());
     }
 }

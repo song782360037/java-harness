@@ -25,13 +25,27 @@ const active = computed(() => isActive(props.run))
 const timeline = computed(() => loaded.value || error.value ? buildTimeline(props.run.output, steps.value, tools.value, active.value) : { items: [], answer: '' })
 const condensed = computed(() => condenseTimeline(timeline.value.items))
 const showBrief = ref(false)
-const visibleItems = computed(() => showBrief.value ? timeline.value.items : condensed.value.items)
+// 最新正文始终可见，展开执行过程也只展示一次。
+const liveText = computed(() => {
+  const last = timeline.value.items.at(-1)
+  return active.value && last?.kind === 'text' ? last.text : ''
+})
+const visibleItems = computed(() => {
+  const items = showBrief.value ? timeline.value.items : condensed.value.items
+  return liveText.value ? items.slice(0, -1) : items
+})
 const todos = computed(() => latestTodos(tools.value))
 const todosDone = computed(() => todos.value.filter(todo => todo.status === 'completed').length)
-const open = computed(() => userOpen.value ?? (active.value || !timeline.value.answer.trim()))
+const currentTodo = computed(() => todos.value.find(todo => todo.status === 'in_progress'))
+const open = computed(() => userOpen.value ?? (active.value
+  ? props.subagents?.some(child => isActive(child.run)) || false
+  : !timeline.value.answer.trim()))
 const elapsed = computed(() => elapsedSeconds(steps.value, now.value))
 const summary = computed(() => {
-  const parts = [active.value ? '正在处理' : elapsed.value ? `已处理 ${formatDuration(elapsed.value)}` : '执行过程']
+  const latest = tools.value.filter(tool => isBusy(tool) && tool.name !== 'update_todos').at(-1)
+  const action = latest ? toolLabel(latest) : null
+  const progress = action ? [action.verb, action.target].filter(Boolean).join(' ') : '正在处理'
+  const parts = [active.value ? progress : elapsed.value ? `已处理 ${formatDuration(elapsed.value)}` : '执行过程']
   if (active.value && elapsed.value) parts[0] += ` ${formatDuration(elapsed.value)}`
   const calls = tools.value.filter(tool => tool.name !== 'update_todos').length
   if (calls) parts.push(`${calls} 次工具调用`)
@@ -154,8 +168,8 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
 </script>
 
 <template>
-  <section v-if="todos.length" class="run-todos" aria-label="任务进度">
-    <p class="run-todos-title">任务进度 <span>{{ todosDone }}/{{ todos.length }}</span></p>
+  <details v-if="todos.length" class="run-todos" aria-label="任务进度">
+    <summary class="run-todos-title"><UiIcon class="detail-chevron" name="chevron" :size="12" /><strong>{{ active && currentTodo ? currentTodo.content : '任务进度' }}</strong><span>{{ todosDone }}/{{ todos.length }}</span></summary>
     <progress :value="todosDone" :max="todos.length" aria-label="已完成步骤"></progress>
     <ol>
       <li v-for="(todo, index) in todos" :key="index" :data-status="todo.status">
@@ -165,17 +179,17 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
         <span class="sr-only">{{ todo.status === 'completed' ? '已完成' : todo.status === 'in_progress' ? '进行中' : '待处理' }}</span>
       </li>
     </ol>
-  </section>
-  <section v-if="timeline.items.length || active || error" class="run-process" aria-label="执行过程">
+  </details>
+  <section v-if="visibleItems.length || condensed.hidden || error" class="run-process" aria-label="执行过程">
     <button type="button" class="process-toggle" :aria-expanded="open" :aria-controls="`process-${run.id}`" @click="userOpen = !open">
       <span v-if="active" class="loading-indicator"></span>
       <UiIcon class="process-chevron" :class="{ open }" name="chevron" :size="13" />
-      <span>{{ summary }}</span>
+      <span class="process-summary" :title="summary">{{ summary }}</span>
     </button>
     <p v-if="error" class="process-error" role="alert">{{ error }} <button type="button" @click="load">重试</button></p>
     <div v-if="open" :id="`process-${run.id}`" class="process-body">
       <template v-for="item in visibleItems" :key="item.key">
-        <details v-if="item.kind === 'reasoning'" class="process-reasoning" :open="item.live">
+        <details v-if="item.kind === 'reasoning'" class="process-reasoning">
           <summary><UiIcon name="reasoning" :size="13" /><span>{{ item.live ? '正在思考…' : `思考了 ${formatDuration(item.seconds)}` }}</span><UiIcon class="detail-chevron" name="chevron" :size="12" /></summary>
           <p>{{ item.text }}</p>
         </details>
@@ -252,7 +266,7 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
       <button v-if="condensed.hidden" type="button" class="process-more" @click="showBrief = !showBrief">{{ showBrief ? '收起简短思考' : `显示 ${condensed.hidden} 段简短思考` }}</button>
     </div>
   </section>
-  <MarkdownContent v-if="timeline.answer" :content="timeline.answer" :streaming="active" />
+  <MarkdownContent v-if="liveText || timeline.answer" :content="liveText || timeline.answer" :streaming="active" />
   <Teleport to="body">
     <dialog
       v-if="lightbox"
@@ -304,12 +318,15 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
 </template>
 
 <style scoped>
-.run-todos { margin-bottom: 14px; padding: 12px 15px; border: 0.5px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); font-size: var(--font-caption); }
+.run-todos { margin-bottom: 8px; font-size: var(--font-caption); }
 .run-todos progress { display: block; appearance: none; width: 100%; height: 4px; border: 0; border-radius: 4px; background: var(--border); overflow: hidden; margin-bottom: 12px; }
 .run-todos progress::-webkit-progress-bar { background: var(--border); }
 .run-todos progress::-webkit-progress-value { background: var(--accent); transition: width .2s ease; }
 .run-todos progress::-moz-progress-bar { background: var(--accent); }
-.run-todos-title { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; font-weight: 600; color: var(--text); }
+.run-todos-title { margin: 0; color: var(--text); }
+.run-todos[open] .run-todos-title { margin-bottom: 8px; }
+.run-todos-title .detail-chevron { margin-left: 0; }
+.run-todos-title strong { font-weight: 550; overflow-wrap: anywhere; }
 .run-todos-title span { padding: 1px 8px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .run-todos ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
 .run-todos li { display: flex; align-items: center; gap: 8px; line-height: 1.6; color: var(--muted); }
@@ -321,7 +338,8 @@ onUnmounted(() => { disposed = true; clearInterval(ticker); clearTimeout(throttl
 .todo-content { min-width: 0; overflow-wrap: anywhere; }
 .run-process { margin-bottom: 16px; font-size: var(--font-caption); color: var(--muted); }
 .process-toggle[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
-.process-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 10px 4px 8px; border: 0.5px solid transparent; background: color-mix(in srgb, var(--subtle) 65%, transparent); color: var(--muted); font-size: var(--font-caption); font-weight: 500; border-radius: 999px; }
+.process-toggle { display: inline-flex; align-items: center; max-width: 100%; gap: 8px; min-height: 30px; padding: 4px 8px; border: 0.5px solid transparent; background: transparent; color: var(--muted); font-size: var(--font-caption); font-weight: 500; border-radius: var(--radius-md); }
+.process-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .process-toggle:hover { color: var(--text); background: var(--subtle); border-color: var(--border); }
 .process-chevron { transition: transform .18s cubic-bezier(.22, 1, .36, 1); }
 .process-chevron.open { transform: rotate(90deg); }
